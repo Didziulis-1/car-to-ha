@@ -9,6 +9,7 @@ use slint::platform::{software_renderer::{MinimalSoftwareWindow, RepaintBufferTy
 use slint::LogicalPosition;
 slint::include_modules!();
 #[allow(dead_code)] mod unit;
+#[allow(dead_code)] mod telemetry;
 
 const SCALE: f32 = 1.75; // as in build.rs
 
@@ -82,6 +83,7 @@ fn load_state(ui: &Main) {
     ui.show().unwrap();
     window.dispatch_event(WindowEvent::WindowActiveChanged(true));
     *APP.0.borrow_mut() = Some(Rc::new(App { window, ui, speed: Default::default(), touch: Cell::new(Touch::None) }));
+    log(if telemetry::init() { "[tele] victoria live" } else { "[tele] simulator source" });
     log("[ui] ready");
 }
 
@@ -128,6 +130,14 @@ fn load_state(ui: &Main) {
     if !focused || a.touch.get() == Touch::None { keys.set_open(focused) }
     slint::platform::update_timers_and_animations();
     let t = now();
+    {
+        use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        if t.wrapping_sub(LAST.load(Relaxed)) >= 2000 {
+            LAST.store(t, Relaxed);
+            log(&telemetry::sample().summary());
+        }
+    }
     let mut s = a.speed.borrow_mut();
     if t.wrapping_sub(s.since) >= 5000 {
         if s.frames > 0 { log(&format!("[ui] {} frames in {} ms, drawing {} ms, slowest {} ms", s.frames, t.wrapping_sub(s.since), s.spent, s.worst)) }

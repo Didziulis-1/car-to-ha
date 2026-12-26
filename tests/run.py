@@ -46,7 +46,10 @@ def scene(name):
     if settings is not None:
         (data / 'taps.a').write_bytes(settings)
     args = re.sub(r'(?<=,)(\w+\.png)', lambda m: str(d / m[1]), args)
-    p = subprocess.run([str(SIM), str(pkg / 'sensusha.exe'), '--id', '0x000000C0', '--sdk', str(SDK), '--root', str(d / 'root'), *args.split()],
+    # a PC has no Victoria vehicle interface, so QtVictoriaIF.dll never loads here: the app then
+    # falls back to its built-in simulated telemetry source (src/telemetry.rs).
+    p = subprocess.run([str(SIM), str(pkg / 'sensusha.exe'), '--id', '0x000000C0', '--sdk', str(SDK),
+                        '--without', 'qtvictoriaif.dll', '--root', str(d / 'root'), *args.split()],
                        capture_output=True, text=True, timeout=60)
     log = p.stdout + p.stderr
     (d / 'log.txt').write_text(log)

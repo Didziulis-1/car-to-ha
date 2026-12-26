@@ -15,7 +15,7 @@ include $(IHU_SDK)/sdk.mk
 .DEFAULT_GOAL := pkg
 # The IHU 3.0 has a Cortex-A9: no divide instruction, no fused multiply-add. A program for the 3.2's A15 crashes there.
 IHU_CFLAGS := $(subst cortex-a15,cortex-a9,$(subst vfpv4-d16,vfpv3-d16,$(IHU_CFLAGS)))
-OBJ     := $(addprefix build/,host.o screen.o rt64.o start.o ihulib.o entry.o)
+OBJ     := $(addprefix build/,host.o victoria.o screen.o rt64.o start.o ihulib.o entry.o)
 
 pkg: $(EXE) app/qml/main.qml app.conf $(wildcard icons/*.png) LICENSE THIRD-PARTY.md
 	rm -rf $(PKG) && mkdir -p $(PKG)/qml
@@ -48,7 +48,7 @@ $(EXE): $(OBJ) $(RUST) $(QT)/libihu_qt.a $(IHU_SDK)/lib/coredll.lib
 	  awk '/^[0-9a-f]+ </ { data = /\.L(CPI|JTI)/ } !data && /[ \t](sdiv|udiv|vfn?m[as])[. \t]/ { print; bad = 1 } END { exit bad }' || \
 	  { echo "not for a Cortex-A9 (IHU 3.0)"; rm $@; exit 1; }
 run: pkg
-	$(ROOT)/sim/ihu-tile-sim.py $(PKG)/sensusha.exe --sdk $(IHU_SDK)
+	$(ROOT)/sim/ihu-tile-sim.py $(PKG)/sensusha.exe --sdk $(IHU_SDK) --without qtvictoriaif.dll
 test: pkg
 	uv run --no-project --python 3.13 --with PySide6-Essentials --with pillow tests/run.py $(PKG) build/test
 THIRD-PARTY.md: Cargo.lock licences.py ; python3 licences.py
