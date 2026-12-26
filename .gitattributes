@@ -1,0 +1,5 @@
+*.zip binary
+*.vbf binary
+*.png binary
+*.ttf binary
+*.json text eol=lf
