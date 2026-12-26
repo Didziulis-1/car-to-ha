@@ -28,8 +28,10 @@ def record(data: bytes, number: int = 1) -> bytes:
 
 
 # a saved Home Assistant config with publishing OFF, so the settings screen loads it but no network
-# call is attempted (the sim has no winsock).
+# call is attempted.
 HA_OFF = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n0')
+# publishing ON, at a loopback IP (so no DNS); the sim's WS2 loopback answers HTTP 200.
+HA_ON = record(b'127.0.0.1\n8123\nTESTTOKEN123\nvolvo\n1')
 
 # name -> (simulator arguments, texts that must be in its output, {record-name: bytes} to pre-seed)
 SCENES = {
@@ -37,6 +39,7 @@ SCENES = {
              ['asking for full screen', 'state 4', 'hidden', "tile text 'Sensus HA'"], None),
     'full': ('--state 0.3,4 --shot 1.5,a.png --exit-after 3', ['first frame', 'state 4'], None),
     'settings': ('--state 0.3,4 --shot 1.5,a.png --exit-after 3', ['settings loaded'], {'ha': HA_OFF}),
+    'publish': ('--state 0.3,3 --exit-after 4', ['[ha] published'], {'ha': HA_ON}),
     'a15': ('--cpu a15 --state 0.3,4 --exit-after 2.5', ['first frame'], None),
     'no-hmi': ('--without iviextension.dll --exit-after 3', ['IVIExtension.dll: error', 'first frame'], None),
     'idle': ('--state 0.3,3 --exit-after 11', [], None),

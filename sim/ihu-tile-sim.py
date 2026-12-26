@@ -119,10 +119,52 @@ class TileSim(S.Sim):
     def find(self, dll, name):
         if name == 'qt_next':
             return self.qt_next
+        if dll == 'ws2.dll':                             # the app's winsock loopback (see ws2_* below)
+            return getattr(self, 'ws2_' + name, None)
         if dll in QT or dll == IVI:
             short = name.split('@@')[0].lstrip('?') if not name.startswith('??') else name[2:].split('@@')[0]
             return getattr(self, 'q_' + short.replace('@', '_'), None)
         return super().find(dll, name)
+
+    # ---- WS2.dll loopback -------------------------------------------------------------------
+    # A tiny Winsock stand-in so the Home Assistant publish path (src/sys/net.rs -> http -> ha)
+    # can be exercised off-car: every connection "succeeds" and answers one HTTP 200. It is not a
+    # network; it only proves the request is formed and the reply is parsed. ha::publish runs on a
+    # worker thread, which this sim runs cooperatively, so the whole path is covered.
+    def ws2_WSAStartup(self, ver, data, *_): return 0
+    def ws2_WSAGetLastError(self, *_): return 0
+    def ws2_socket(self, af, ty, proto, *_):
+        fd = getattr(self, '_ws2next', 0x6000)
+        self._ws2next = fd + 1
+        self.__dict__.setdefault('_ws2socks', {})[fd] = {'resp': b'', 'rpos': 0}
+        return fd
+    def ws2_ioctlsocket(self, s, cmd, arg, *_): return 0
+    def ws2_connect(self, s, addr, length, *_):
+        so = self.__dict__.setdefault('_ws2socks', {}).get(s)
+        if so is not None:
+            so['resp'] = b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
+        return 0
+    def ws2_select(self, n, rd, wr, ex, tv, *_): return 1   # always ready
+    def ws2_getsockopt(self, s, level, name, val, length, *_):
+        self.w32(val, 0)                                     # SO_ERROR = 0 (connected)
+        return 0
+    def ws2_send(self, s, buf, length, flags, *_): return length
+    def ws2_recv(self, s, buf, length, flags, *_):
+        so = self.__dict__.setdefault('_ws2socks', {}).get(s)
+        if not so:
+            return 0
+        data = so['resp'][so['rpos']:so['rpos'] + length]
+        self.wr(buf, data)
+        so['rpos'] += len(data)
+        return len(data)
+    def ws2_closesocket(self, s, *_):
+        self.__dict__.setdefault('_ws2socks', {}).pop(s, None)
+        return 0
+    def ws2_gethostbyname(self, name, *_):                   # resolves anything to 127.0.0.1
+        addr = self.alloc(4); self.wr(addr, b'\x7f\x00\x00\x01')
+        lst = self.alloc(8); self.w32(lst, addr); self.w32(lst + 4, 0)
+        he = self.alloc(16); self.w32(he + 8, 2 | (4 << 16)); self.w32(he + 12, lst)
+        return he
 
     def load(self, d):
         super().load(d)
