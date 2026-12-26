@@ -11,12 +11,24 @@ export global Theme {
     out property <brush> track: Palette.color-scheme == ColorScheme.light ? #dedce0 : #4a494a;
 }
 
-// What the user has set. Whatever stands under an `if` is made anew each time, so it cannot live there.
+// The app's shared state. Whatever stands under an `if` is made anew each time, so it cannot live there.
 export global State {
-    in-out property <int> taps;
-    in-out property <string> name;
-    callback save-taps(int);                // src/lib.rs
-    callback save-name(string);
+    // live telemetry, pushed from src/lib.rs
+    in property <bool> live;                // true: from the car; false: the simulator source
+    in property <bool> fix;                 // a GPS fix is available
+    in property <string> gear: "—";
+    in property <string> speed: "—";        // km/h, already formatted
+    in property <string> heading: "—";      // e.g. "135° SE"
+    in property <string> coords: "no fix";
+    in property <string> link: "not set up";// publish status line
+
+    // Home Assistant settings, two-way with the fields; saved by save-settings()
+    in-out property <string> ha-host;
+    in-out property <string> ha-port: "8123";
+    in-out property <string> ha-token;
+    in-out property <string> ha-prefix: "volvo";
+    in-out property <bool> ha-enabled;
+    callback save-settings();               // src/lib.rs: persist the ha record
 }
 
 export component Card inherits Rectangle {

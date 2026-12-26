@@ -60,12 +60,50 @@ unsafe impl Sync for Slot {} // one thread only, see above
 static APP: Slot = Slot(RefCell::new(None));
 fn app() -> Option<Rc<App>> { APP.0.borrow().clone() }
 
-/// Check what comes back: it may be from an older version of the app.
-fn load_state(ui: &Main) {
-    let text = |name| unit::load(name).and_then(|b| String::from_utf8(b).ok());
+/* ---- Home Assistant link status, shown as State.link ---- */
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
+static HA_CONFIGURED: AtomicU8 = AtomicU8::new(0);  // 0 not set up, 1 off, 2 publishing
+static HA_PUBLISH: AtomicU8 = AtomicU8::new(0);     // 0 idle, 1 connecting, 2 ok, 3 failed
+static HA_WHEN: AtomicU32 = AtomicU32::new(0);      // tick of the last good publish
+
+fn refresh_configured() {
+    HA_CONFIGURED.store(match crate::ha::Config::stored() {
+        None => 0,
+        Some(c) if c.enabled && !c.host.is_empty() && !c.token.is_empty() => 2,
+        Some(_) => 1,
+    }, Relaxed);
+}
+
+fn link_text() -> String {
+    match HA_CONFIGURED.load(Relaxed) {
+        0 => "not set up — enter your Home Assistant server below".into(),
+        1 => "publishing is off".into(),
+        _ => match HA_PUBLISH.load(Relaxed) {
+            1 => "connecting…".into(),
+            2 => format!("published {}s ago", now().wrapping_sub(HA_WHEN.load(Relaxed)) / 1000),
+            3 => "last publish failed — check the server and token".into(),
+            _ => "waiting to publish…".into(),
+        },
+    }
+}
+
+fn heading_text(deg: f32) -> String {
+    let pts = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+    format!("{} {:.0}", pts[(((deg + 22.5) / 45.0) as usize) % 8], deg)
+}
+
+/// Load the saved Home Assistant settings into the fields. May be from an older version of the app.
+fn load_settings(ui: &Main) {
     let s = ui.global::<State>();
-    if let Some(n) = text("taps").and_then(|t| t.parse().ok()).filter(|n| (0..=9999).contains(n)) { s.set_taps(n) }
-    if let Some(t) = text("name") { s.set_name(t.into()) }
+    if let Some(c) = ha::Config::stored() {
+        s.set_ha_host(c.host.into());
+        s.set_ha_port(format!("{}", c.port).into());
+        s.set_ha_token(c.token.into());
+        s.set_ha_prefix(c.prefix.into());
+        s.set_ha_enabled(c.enabled);
+        log("[ha] settings loaded");
+    }
+    refresh_configured();
 }
 
 #[no_mangle] pub extern "C" fn app_start() {
@@ -75,9 +113,25 @@ fn load_state(ui: &Main) {
     window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: SCALE });
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.on_open_full(|| unsafe { host_full_screen() });
-    load_state(&ui);
-    ui.global::<State>().on_save_taps(|n| unit::later("taps", format!("{n}").into_bytes()));
-    ui.global::<State>().on_save_name(|t| unit::later("name", t.as_bytes().to_vec()));
+    load_settings(&ui);
+    let weak = ui.as_weak();
+    ui.global::<State>().on_save_settings(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = ui.global::<State>();
+        let prefix = s.get_ha_prefix();
+        let prefix = prefix.as_str().trim();
+        let cfg = ha::Config {
+            host: s.get_ha_host().as_str().trim().into(),
+            port: s.get_ha_port().as_str().trim().parse().unwrap_or(8123),
+            token: s.get_ha_token().as_str().trim().into(),
+            prefix: if prefix.is_empty() { "volvo" } else { prefix }.into(),
+            enabled: s.get_ha_enabled(),
+        };
+        unit::save("ha", &cfg.to_record());
+        refresh_configured();
+        HA_PUBLISH.store(0, Relaxed);
+        s.set_link(link_text().into());
+    });
     let w = window.clone();
     ui.global::<Keys>().on_press(move |text| {
         w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
@@ -125,23 +179,26 @@ fn load_state(ui: &Main) {
 /// blocks). Does nothing until the app is set up (no "ha" config). Runs even while the tile is
 /// closed, so the car keeps reporting.
 fn publish_tick() {
-    use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
     static LAST: AtomicU32 = AtomicU32::new(0);
     static BUSY: AtomicBool = AtomicBool::new(false);
     let t = now();
     if LAST.load(Relaxed) != 0 && t.wrapping_sub(LAST.load(Relaxed)) < 10_000 { return }
     if BUSY.load(Relaxed) { return }
-    let Some(cfg) = ha::Config::load() else { return };
+    let Some(cfg) = ha::Config::active() else { return };
     let snap = telemetry::sample();
     LAST.store(t.max(1), Relaxed);
     BUSY.store(true, Relaxed);
+    HA_PUBLISH.store(1, Relaxed);
     let started = unit::background(move |_| ha::publish(&cfg, &snap), |news| {
         if let unit::News::Done(r) = news {
             BUSY.store(false, Relaxed);
-            match r { Ok(()) => log("[ha] published"), Err(e) => log(&format!("[ha] publish failed: {e:?}")) }
+            match r {
+                Ok(()) => { HA_PUBLISH.store(2, Relaxed); HA_WHEN.store(now(), Relaxed); log("[ha] published"); }
+                Err(e) => { HA_PUBLISH.store(3, Relaxed); log(&format!("[ha] publish failed: {e:?}")); }
+            }
         }
     });
-    if started.is_none() { BUSY.store(false, Relaxed) }
+    if started.is_none() { BUSY.store(false, Relaxed); HA_PUBLISH.store(3, Relaxed); }
 }
 
 /// Brings the news of second threads, also while the tile is closed.
@@ -157,11 +214,20 @@ fn publish_tick() {
     slint::platform::update_timers_and_animations();
     let t = now();
     {
-        use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
-        static LAST: AtomicU32 = AtomicU32::new(0);
-        if t.wrapping_sub(LAST.load(Relaxed)) >= 2000 {
-            LAST.store(t, Relaxed);
-            log(&telemetry::sample().summary());
+        static UI: AtomicU32 = AtomicU32::new(0);
+        static LOG: AtomicU32 = AtomicU32::new(0);
+        if t.wrapping_sub(UI.load(Relaxed)) >= 500 {
+            UI.store(t, Relaxed);
+            let snap = telemetry::sample();
+            let st = a.ui.global::<State>();
+            st.set_live(snap.live);
+            st.set_fix(snap.has_fix);
+            st.set_gear(snap.gear.label().into());
+            st.set_speed(format!("{:.0} km/h", snap.speed_kmh).into());
+            st.set_heading(heading_text(snap.heading_deg).into());
+            st.set_coords(if snap.has_fix { format!("{:.5}, {:.5}", snap.lat, snap.lon).into() } else { "no fix".into() });
+            st.set_link(link_text().into());
+            if t.wrapping_sub(LOG.load(Relaxed)) >= 2000 { LOG.store(t, Relaxed); log(&snap.summary()); }
         }
     }
     let mut s = a.speed.borrow_mut();

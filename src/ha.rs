@@ -12,18 +12,19 @@ use crate::http;
 use crate::telemetry::Telemetry;
 use crate::unit;
 
-/// Where to publish. Saved in the "ha" record as four lines: host, port, token, entity prefix.
+/// Where to publish. Saved in the "ha" record as five lines: host, port, token, prefix, enabled.
 #[derive(Clone)]
 pub struct Config {
     pub host: String,
     pub port: u16,
     pub token: String,
     pub prefix: String,
+    pub enabled: bool,
 }
 
 impl Config {
-    /// The saved configuration, or None when the app has not been set up (then nothing publishes).
-    pub fn load() -> Option<Config> {
+    /// The saved settings exactly as entered (for the settings screen), or None if never saved.
+    pub fn stored() -> Option<Config> {
         let raw = unit::load("ha")?;
         let s = String::from_utf8(raw).ok()?;
         let mut lines = s.lines();
@@ -34,14 +35,21 @@ impl Config {
             let p = lines.next().unwrap_or("").trim();
             if p.is_empty() { "volvo" } else { p }.to_string()
         };
-        if host.is_empty() || token.is_empty() {
-            return None;
-        }
-        Some(Config { host, port, token, prefix })
+        let enabled = lines.next().unwrap_or("").trim() == "1";
+        Some(Config { host, port, token, prefix, enabled })
+    }
+
+    /// The settings to publish with: present only when enabled and complete.
+    pub fn active() -> Option<Config> {
+        Self::stored().filter(|c| c.enabled && !c.host.is_empty() && !c.token.is_empty())
     }
 
     pub fn to_record(&self) -> Vec<u8> {
-        format!("{}\n{}\n{}\n{}", self.host, self.port, self.token, self.prefix).into_bytes()
+        format!(
+            "{}\n{}\n{}\n{}\n{}",
+            self.host, self.port, self.token, self.prefix, if self.enabled { 1 } else { 0 }
+        )
+        .into_bytes()
     }
 }
 
