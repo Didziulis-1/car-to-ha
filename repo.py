@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Build the SPAppstore / Homebrew repository from the built package.
+
+    make dist && ./repo.py
+
+Writes spappstore.json and packages/<id>-<version>.zip (the app folder as it installs on the unit).
+Point Homebrew's "add repository" at this folder's raw base URL. Re-run after a version bump."""
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+def conf(key, default=None):
+    for ln in (HERE / 'app.conf').read_text().splitlines():
+        m = re.match(rf'\s*{key}\s*=\s*([^;]+)', ln)
+        if m:
+            return m.group(1).strip()
+    if default is not None:
+        return default
+    sys.exit(f'{key} not found in app.conf')
+
+
+pid = conf('PackageID')
+ver = conf('VersionName')
+src = HERE / 'dist' / f'sensus-ha-{ver}.zip'
+if not src.exists():
+    sys.exit(f'{src} is missing — run `make dist` first')
+
+pkgs = HERE / 'packages'
+pkgs.mkdir(exist_ok=True)
+dst = pkgs / f'{pid}-{ver}.zip'
+data = src.read_bytes()
+dst.write_bytes(data)
+
+index = {
+    'format': 1,
+    'name': 'Sensus HA',
+    'apps': [{
+        'id': pid,
+        'name': conf('ApplicationName'),
+        'version': ver,
+        'versionCode': int(conf('VersionCode', '1')),
+        'summary': conf('Summary'),
+        'author': conf('Author'),
+        'url': f'packages/{dst.name}',
+        'size': len(data),
+        'sha256': hashlib.sha256(data).hexdigest(),
+        'ihu': ['3.2'],
+    }],
+}
+(HERE / 'spappstore.json').write_text(json.dumps(index, indent=2) + '\n')
+print(f'wrote spappstore.json and {dst.relative_to(HERE)} ({len(data)} bytes)')

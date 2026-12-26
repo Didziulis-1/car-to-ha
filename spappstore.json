@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "Sensus HA",
+  "apps": [
+    {
+      "id": "0x000000C0",
+      "name": "Sensus HA",
+      "version": "0.1.0-beta",
+      "versionCode": 1,
+      "summary": "Beta. Reports vehicle telemetry to Home Assistant.",
+      "author": "elliotnash",
+      "url": "packages/0x000000C0-0.1.0-beta.zip",
+      "size": 996652,
+      "sha256": "29b28b6e61fcea709fdabe174e0317116fb2c552f5a0f510fc0464785bae4578",
+      "ihu": [
+        "3.2"
+      ]
+    }
+  ]
+}
