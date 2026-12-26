@@ -10,6 +10,8 @@ use slint::LogicalPosition;
 slint::include_modules!();
 #[allow(dead_code)] mod unit;
 #[allow(dead_code)] mod telemetry;
+#[allow(dead_code)] mod sys;
+#[allow(dead_code)] mod http;
 
 const SCALE: f32 = 1.75; // as in build.rs
 

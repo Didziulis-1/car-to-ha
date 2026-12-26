@@ -34,14 +34,17 @@ build: ; mkdir -p build
 # the vendored OpenIHU SDK ships its sources; build its import libs on demand (once per clone)
 $(IHU_SDK)/lib/coredll.lib $(IHU_SDK)/lib/libihu_coredll.a:
 	$(MAKE) -C $(IHU_SDK) libs
+# winsock import + thunk libs, generated from our ws2.spec (the app's own platform addition)
+$(IHU_SDK)/lib/ws2.lib $(IHU_SDK)/lib/libihu_ws2.a: ws2.spec $(IHU_SDK)/tools/ihu-genimports.py | build
+	python3 $(IHU_SDK)/tools/ihu-genimports.py ws2.spec --inc build --lib $(IHU_SDK)/lib --tmp build/imports
 $(QT)/libihu_qt.a: host/qt.imports | build
 	python3 $(IHU_SDK)/tools/ihu-cxximports.py $< --lib $(QT) --tmp build/imports
 $(RUST): rustflags.py $(wildcard src/*.rs) $(wildcard ui/*.slint ui/icons/*.svg) Cargo.toml Cargo.lock build.rs armv7-ihu-ce7.json .cargo/config.toml
 	CARGO_ENCODED_RUSTFLAGS="$$(python3 rustflags.py)" cargo build --release
-$(EXE): $(OBJ) $(RUST) $(QT)/libihu_qt.a $(IHU_SDK)/lib/coredll.lib
+$(EXE): $(OBJ) $(RUST) $(QT)/libihu_qt.a $(IHU_SDK)/lib/coredll.lib $(IHU_SDK)/lib/ws2.lib
 	$(LD) /machine:arm /filealign:0x1000 /subsystem:windows /entry:ihu_arm_entry /nodefaultlib /base:0x10000 /Brepro \
 	  /merge:.rdata=.data /out:$@ $(OBJ) $(RUST) $(QT)/libihu_qt.a $(QT)/Qt5Core.lib $(QT)/Qt5Gui.lib $(QT)/Qt5Quick.lib \
-	  $(IHU_SDK)/lib/libihu_coredll.a $(IHU_SDK)/lib/coredll.lib
+	  $(IHU_SDK)/lib/libihu_coredll.a $(IHU_SDK)/lib/coredll.lib $(IHU_SDK)/lib/libihu_ws2.a $(IHU_SDK)/lib/ws2.lib
 	python3 $(IHU_SDK)/tools/ihu-cefix.py $@
 	python3 $(IHU_SDK)/tools/ihu-check.py $@
 	@llvm-objdump -d --triple=thumbv7-windows-msvc --mcpu=cortex-a15 $(OBJ) $(RUST) 2>/dev/null | \
