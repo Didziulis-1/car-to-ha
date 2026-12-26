@@ -12,6 +12,7 @@ slint::include_modules!();
 #[allow(dead_code)] mod telemetry;
 #[allow(dead_code)] mod sys;
 #[allow(dead_code)] mod http;
+mod ha;
 
 const SCALE: f32 = 1.75; // as in build.rs
 
@@ -120,8 +121,31 @@ fn load_state(ui: &Main) {
     }
 }
 
+/// Publishes the telemetry to Home Assistant on a cadence, from a worker thread (the network
+/// blocks). Does nothing until the app is set up (no "ha" config). Runs even while the tile is
+/// closed, so the car keeps reporting.
+fn publish_tick() {
+    use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    let t = now();
+    if LAST.load(Relaxed) != 0 && t.wrapping_sub(LAST.load(Relaxed)) < 10_000 { return }
+    if BUSY.load(Relaxed) { return }
+    let Some(cfg) = ha::Config::load() else { return };
+    let snap = telemetry::sample();
+    LAST.store(t.max(1), Relaxed);
+    BUSY.store(true, Relaxed);
+    let started = unit::background(move |_| ha::publish(&cfg, &snap), |news| {
+        if let unit::News::Done(r) = news {
+            BUSY.store(false, Relaxed);
+            match r { Ok(()) => log("[ha] published"), Err(e) => log(&format!("[ha] publish failed: {e:?}")) }
+        }
+    });
+    if started.is_none() { BUSY.store(false, Relaxed) }
+}
+
 /// Brings the news of second threads, also while the tile is closed.
-#[no_mangle] pub extern "C" fn app_poll() { unit::poll() }
+#[no_mangle] pub extern "C" fn app_poll() { publish_tick(); unit::poll() }
 #[no_mangle] pub extern "C" fn app_hidden() { unit::flush() }
 
 /// Moves timers and animations on.
