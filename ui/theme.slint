@@ -14,20 +14,27 @@ export global Theme {
 // The app's shared state. Whatever stands under an `if` is made anew each time, so it cannot live there.
 export global State {
     // live telemetry, pushed from src/lib.rs
-    in property <bool> live;                // true: from the car; false: the simulator source
-    in property <bool> fix;                 // a GPS fix is available
+    in property <string> source;            // where the readings come from
     in property <string> gear: "—";
     in property <string> speed: "—";        // km/h, already formatted
     in property <string> heading: "—";      // e.g. "135° SE"
     in property <string> coords: "no fix";
     in property <string> link: "not set up";// publish status line
 
+    in property <string> ha-title: "Home Assistant";
     // Home Assistant settings, two-way with the fields; saved by save-settings()
     in-out property <string> ha-host;
     in-out property <string> ha-port: "8123";
     in-out property <string> ha-token;
     in-out property <string> ha-prefix: "volvo";
     in-out property <bool> ha-enabled;
+    in-out property <string> test;          // how the last test went, or that it was saved
+    in-out property <bool> testing;
+    callback test-settings();               // src/lib.rs: tries what is typed in
+    in property <string> check;             // how "Check car" went
+    in property <string> signs: "°…–";      // only letters that stand in these files are built in; src/lib.rs uses these too
+    in property <bool> checking;
+    callback check-car();                   // src/lib.rs: asks the car's own network, src/gateway.rs
     callback save-settings();               // src/lib.rs: persist the ha record
 }
 
@@ -38,7 +45,7 @@ export component Card inherits Rectangle {
     VerticalLayout {
         padding: 12px;
         spacing: 8px;
-        if root.title != "": Text { text: root.title; color: Theme.dim; font-size: 13px; font-weight: 500; }
+        if root.title != "": Text { text: root.title; color: Theme.dim; font-size: 13px; font-weight: 500; wrap: word-wrap; }
         @children
     }
 }

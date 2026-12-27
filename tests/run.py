@@ -4,7 +4,9 @@
   run.py package-folder/ output-folder/
 
 This shows that the program works against stand-ins for Qt and the HMI. It does not show that a car
-accepts it, nor that it reaches a real Home Assistant (the PC has no Victoria and no car network)."""
+accepts it, nor that it reaches a real Home Assistant. The car's library is a stand-in too, made from what was read
+out of a 3.2's: what a 3.0's does is not known."""
+import datetime
 import re
 import shutil
 import struct
@@ -14,6 +16,11 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.x509.name import _ASN1Type
+from cryptography.x509.oid import NameOID
 from PIL import Image
 
 pkg, out = Path(sys.argv[1]), Path(sys.argv[2])
@@ -33,40 +40,207 @@ HA_OFF = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n0')
 # publishing ON, at a loopback IP (so no DNS); the sim's WS2 loopback answers HTTP 200.
 HA_ON = record(b'127.0.0.1\n8123\nTESTTOKEN123\nvolvo\n1')
 
-# name -> (simulator arguments, texts that must be in its output, {record-name: bytes} to pre-seed)
+VERSION = re.search(r'VersionName *= *(\S+)', (Path(__file__).resolve().parents[1] / 'app.conf').read_text())[1].encode()
+HA_LONG = record(b'192.168.1.50\n8123\n' + b'eyJhbGciOi.' * 16 + b'\nvolvo\n0')
+HA_TLS = record(b'https://ha.example.org\n443\nTESTTOKEN123\nvolvo\n0')
+TEST = '550,734'
+CHECK = '620,842'
+EYE, TOKEN = '700,650', '300,650'
+HA_LAN = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n1')
+HERE = '--car 51.4779,-0.0015'                          # a stand-in for the car's library (Greenwich)
+OUT = {'UH1/CarToHa.txt': b'server = ha.example.org\r\ntoken = NEWTOKEN.a-b_c\r\n'}
+DEMO = {'demo.txt': b''}
+GPS = '/api/states/device_tracker.volvo_gps '
+
+
+
+def library(names):
+    """a library file with nothing in it but the names of its functions"""
+    at, texts, table = 0x1000 + 40 + 4 * len(names), b'', b''
+    for n in sorted(names):
+        table += struct.pack('<I', at + len(texts))
+        texts += n.encode() + b'\0'
+    sec = struct.pack('<IIIIIIIIII', 0, 0, 0, 0, 0, 0, len(names), 0, 0x1028, 0) + table + texts
+    head = b'MZ'.ljust(0x3C, b'\0') + struct.pack('<I', 0x40) + b'PE\0\0' + struct.pack('<HHIIIHH', 0x1C2, 1, 0, 0, 0, 224, 0)
+    head += b'\0' * 96 + struct.pack('<II', 0x1000, len(sec)) + b'\0' * 120
+    head += b'.rdata\0\0' + struct.pack('<IIII', len(sec), 0x1000, len(sec), 0x400) + b'\0' * 16
+    return head.ljust(0x400, b'\0') + sec
+
+
+# The stand-in has only the first six. Asking it for another one is an error, and so are those that must not be called.
+NAMES = ['?GetInstance@QVICIFCarSignal@@SAPAV1@XZ', '?Initialize@QVICIFCarSignal@@QAAXXZ', '?GetInstance@QVICIFCarStat@@SAPAV1@XZ', '?Initialize@QVICIFCarStat@@QAAXXZ',
+         '?GetTirePressure@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info_TirePressure@@XZ', '?GetDoorOpen@QVICIFCarSignal@@QBA_NXZ',
+         '?GetIgnition@QVICIFCarStat@@QBA?AW4QVICIF_IGN@QVICIFCommon@@XZ', '?GetInfo@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info@@XZ',
+         '?GetVin@QVICIFCarStat@@QBA?AUQVICIF_Common_String@@XZ', '?GetSeat@QVICIFCarStat@@QBAHH@Z', '?RequestReset@QVICIFCarStat@@QBA_NXZ',
+         '?SetLock@QVICIFCarStat@@QBA_NXZ', '?GetMode@QVICIFMedia@@QBAHXZ', '?GetBuffer@QVICIFCarStat@@QAAPAXXZ']
+MORE = {'ha.a': HA_ON, 'Windows/QtVictoriaIF.dll': library(NAMES)}
+
+# name -> (simulator arguments, texts that must be in its output, {file: bytes} to pre-seed, texts that must not be there)
 SCENES = {
     'tile': ('--state 0.3,3 --shot 1.5,a.png --tap 2,380,783 --shot 3.5,b.png --state 4,3 --state 4.6,2 --exit-after 5.2',
-             ['asking for full screen', 'state 4', 'hidden', "tile text 'Sensus HA'"], None),
-    'full': ('--state 0.3,4 --shot 1.5,a.png --exit-after 3', ['first frame', 'state 4'], None),
-    'settings': ('--state 0.3,4 --shot 1.5,a.png --exit-after 3', ['settings loaded'], {'ha': HA_OFF}),
-    'publish': ('--state 0.3,3 --exit-after 4', ['[ha] published'], {'ha': HA_ON}),
-    'a15': ('--cpu a15 --state 0.3,4 --exit-after 2.5', ['first frame'], None),
+             ['asking for full screen', 'state 4', 'hidden', "tile text 'Car to HA'"], DEMO),
+    'full': ('--state 0.3,4 --shot 1.5,a.png --exit-after 3', ['first frame', 'state 4', 'source: Demo'], DEMO),
+    'settings': ('--state 0.3,4 --shot 1.5,a.png --exit-after 3', ['settings loaded'], {'ha.a': HA_OFF, **DEMO}),
+    'eye': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{EYE} --shot 3,b.png --tap 3.5,{EYE} --shot 4.5,c.png --exit-after 5', [], {'ha.a': HA_LONG, **DEMO}),
+    'eye-typing': (f'--state 0.3,4 --tap 2,{TOKEN} --shot 3,a.png --tap 3.5,669,580 --shot 5,b.png --exit-after 5.5', [], {'ha.a': HA_LONG, **DEMO}),
+    'keyboard': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{TOKEN} --shot 3,b.png --drag 3.5,300,300,300,560 --shot 5,c.png --exit-after 5.5', [], {'ha.a': HA_LONG, **DEMO}),
+    # publishing is off in these, so that whatever is sent comes from the test
+    'test': (f'--state 0.3,4 --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 4', ['sent GET /api/ HTTP', 'sent POST /api/template', 'test: It works'], {'ha.a': HA_OFF, **DEMO}, ['/api/states']),
+    'test-token': (f'--http 401 --state 0.3,4 --tap 1.5,{TEST} --exit-after 4', ['does not accept this token'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
+    'test-not-admin': (f'--not-admin --state 0.3,4 --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 4', ['not an administrator'], {'ha.a': HA_OFF, **DEMO}, ['It works']),
+    'test-other': (f'--other-server --state 0.3,4 --tap 1.5,{TEST} --exit-after 4', ['it is not Home Assistant'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
+    'test-offline': (f'--net-error 10060 --state 0.3,4 --tap 1.5,{TEST} --exit-after 4', ['test: Failed: no good answer (10060)'], {'ha.a': HA_OFF, **DEMO}),
+    'test-firewall': (f'--firewall 3 --state 0.3,4 --tap 1.5,{TEST} --exit-after 14', ['way 3', 'test: It works'], {'ha.a': HA_OFF, **DEMO}),
+    'test-https': (f'--tls good.pem --state 0.3,4 --tap 1.5,{TEST} --exit-after 14', ['secure connection', 'test: It works'], {'ha.a': HA_TLS, **DEMO}, ['/api/states']),
+    'test-empty': (f'--state 0.3,4 --tap 1.5,{TEST} --exit-after 3', [], DEMO, ['sim: sent', '[ha] testing']),
+    # "Check car". The gateway's stand-in takes nothing but the reading of what is on the list
+    'check': (f'{HERE} --gateway good --state 0.3,4 --shot 1.5,a.png --tap 2,{CHECK} --shot 7,b.png --exit-after 8',
+              ['It works: 13 of 13 questions answered, 12 values: Battery 12.4 V, Battery charge 83 %, Battery current -8.0 A, Battery temperature 10 °C, Odometer 123456 km, Since service 4200 km, Cabin 22 °C, Fuel 60 %, Outside 5 °C, Coolant 85 °C, Engine speed 800 rpm, Speed 0 km/h',
+               'sim: still there', 'gateway 198.18.32.1', 'The result is on the USB stick'], {'ha.a': HA_OFF}, ['192.168.43', 'lets the unit in, asked with', 'sim: sent']),
+    'check-moved': (f'{HERE} --gateway moved --state 0.3,4 --tap 2,{CHECK} --exit-after 6', ['198.18.34.1 port 13400: it lets', '13 of 13'], {}),
+    'check-extra': (f'{HERE} --gateway extra --state 0.3,4 --tap 2,{CHECK} --exit-after 6', ["in, asked with the maker's bytes", '13 of 13'], {}),
+    'check-refuses': (f'{HERE} --gateway refuses --state 0.3,4 --tap 2,{CHECK} --exit-after 5', ['does not let the app in (code 0x04)'], {}, ['is asked 1', '11 bytes']),
+    'check-mute': (f'{HERE} --gateway mute --state 0.3,4 --tap 2,{CHECK} --exit-after 5', ['no answer that is understood'], {}, ['is asked 1']),
+    'check-part': (f'{HERE} --gateway part --state 0.3,4 --tap 2,{CHECK} --exit-after 8', ['It works: 10 of 13 questions answered, 4 values', 'does not reach the module', 'no answer', 'refused, 7f2231', 'silent before'], {}),
+    'check-asleep': (f'{HERE} --gateway asleep --state 0.3,4 --tap 2,{CHECK} --exit-after 16', ['none of its computers answered'], {}),
+    'check-breaks': (f'{HERE} --gateway breaks --state 0.3,4 --tap 2,{CHECK} --exit-after 6', ['It works: 5 of 13', 'the connection ended'], {}),
+    'check-none': (f'{HERE} --state 0.3,4 --tap 2,{CHECK} --shot 4,b.png --exit-after 5', ['does not answer (10060)'], {}, ['is asked']),
+    'check-firewall': (f'{HERE} --gateway good --firewall 3 --state 0.3,4 --tap 2,{CHECK} --exit-after 14', ["rules for the car's own addresses (1)", '13 of 13', "sim: the car's rules have ended", '[ha] published'], {'ha.a': HA_LAN}, ['the home rules have ended']),
+    'check-moving': (f'{HERE} --gateway good --car-moves 50,90 --state 0.3,4 --tap 6,{CHECK} --exit-after 8', ['not while the car moves'], {}, ['to the car', 'is asked']),
+    'check-drives-off': (f'{HERE} --gateway asleep --car-moves 50,90 --car-starts 3 --state 0.3,4 --tap 2.5,{CHECK} --exit-after 10', ['Stopped: the car is moving'], {}, ['none of its computers']),
+    'publish': ('--state 0.3,3 --exit-after 4', ['[ha] published'], {'ha.a': HA_ON, **DEMO}),
+    'a15': (f'{HERE} --cpu a15 --state 0.3,4 --exit-after 2.5', ['first frame', 'source: Car'], None),
     'no-hmi': ('--without iviextension.dll --exit-after 3', ['IVIExtension.dll: error', 'first frame'], None),
-    'idle': ('--state 0.3,3 --exit-after 11', [], None),
+    'idle': ('--state 0.3,3 --exit-after 11', [], DEMO),
+    # the car's library, on the processor of an IHU 3.0
+    'car': (f'{HERE} --state 0.3,4 --shot 1.5,a.png --exit-after 11',
+            ['source: Car', 'signals: 40 bytes and 14', '[car] changed', 'kmh=0.0 deg=-1', GPS, '"latitude":51.477900,"longitude":-0.001500', 'volvo_speed', '"state":0,', '[ha] published'],
+            {'ha.a': HA_ON}, ['"home"', 'volvo_gear', 'volvo_heading']),
+    # speed and heading from the position alone
+    'drive': (f'{HERE} --car-moves 50,250 --state 0.3,4 --shot 8,a.png --exit-after 14', ['volvo_speed', '"state":250,', '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear']),
+    'drive-slowly': (f'{HERE} --car-moves 6,0 --state 0.3,4 --exit-after 14', ['"state":6,', 'deg=0'], {'ha.a': HA_ON}),
+    'no-library': ('--state 0.3,4 --shot 1.5,a.png --exit-after 4', ['QtVictoriaIF.dll: error 126', 'source: Nothing'], {'ha.a': HA_ON}, ['sim: sent', '48.8']),
+    'other-size': (f'{HERE} --car-size 900 --state 0.3,4 --exit-after 4', ['signals: 900 bytes', 'source: Car', GPS, '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear', ' car=']),
+    'no-signals': (f'{HERE} --no-export GetInfo --state 0.3,4 --exit-after 4', ['misses ?GetInfo@', 'source: Car', GPS], {'ha.a': HA_ON}, ['volvo_gear']),
+    'no-position': (f'{HERE} --no-export RequestGNSSData --state 0.3,4 --exit-after 4', ['source: Car', '[car] changed'], {'ha.a': HA_ON}, ['sim: sent']),
+    'more': (f'{HERE} --state 0.3,4 --exit-after 24', [f'{len(NAMES)} names, 3 to read', 'GetTirePressure@QVICIFCarSignal=f000f100f200f300', 'GetTirePressure@QVICIFCarSignal=f000f100f200c700',
+              'GetDoorOpen@QVICIFCarSignal=01000000', 'GetIgnition@QVICIFCarStat=03000000', 'goes well', '1a0c1b01102b091500000000 sats=9'], MORE),
+    'more-ends-it': (f'{HERE} --more-crash --state 0.3,4 --exit-after 16', ['asks GetIgnition@QVICIFCarStat'], {**MORE, 'more-tries.txt': VERSION + b' 1'}, ['goes well']),
+    'more-left-out': (f'{HERE} --more-crash --state 0.3,4 --exit-after 14', ['left out', '[ha] published'], {**MORE, 'more-tries.txt': VERSION + b' 2'}, ['asks']),
+    'more-damaged': (f'{HERE} --state 0.3,4 --exit-after 14', ['has no list of names', '[ha] published'], {**MORE, 'Windows/QtVictoriaIF.dll': MORE['Windows/QtVictoriaIF.dll'][:0x420]}, ['asks']),
+    'car-ends-it': (f'{HERE} --car-crash --state 0.3,4 --exit-after 4', [], {'car-tries.txt': b'1'}, ['source:']),
+    'held-back': (f'{HERE} --car-crash --state 0.3,4 --shot 1.5,a.png --exit-after 4', ['source: HeldBack', 'first frame'], {'ha.a': HA_ON, 'car-tries.txt': b'2'}, ['sim: sent']),
+    'firewall-1': (f'{HERE} --firewall 1 --state 0.3,4 --exit-after 6', ['publish failed: Net(Connect(10013))', 'way 1', '[ha] published'], {'ha.a': HA_LAN}, ['way 2']),
+    'firewall-2': (f'{HERE} --firewall 2 --late --state 0.3,4 --exit-after 9', ['publish failed: Net(Connect(10013))', 'way 2', '[ha] published'], {'ha.a': HA_LAN}, ['way 3']),
+    'firewall-3': (f'{HERE} --firewall 3 --state 0.3,4 --exit-after 12', ['way 3', '[ha] published'], {'ha.a': HA_LAN}),
+    'no-framework': (f'{HERE} --firewall 3 --no-export RequestStreamControl --state 0.3,4 --exit-after 6', ['no StreamCore', 'way 3', '[ha] published'], {'ha.a': HA_LAN}),
+    'refused': (f'{HERE} --firewall 9 --state 0.3,4 --shot 34,a.png --exit-after 45', ['way 3', 'publish failed: Net(Connect(10013))'], {'ha.a': HA_LAN}, ['[ha] published']),
+    'no-server': (f'{HERE} --net-error 10061 --late --state 0.3,4 --exit-after 4', ['publish failed: Net(Connect(10061))'], {'ha.a': HA_ON}, ['way 1']),
+    # CarToHa.txt on the stick: as Notepad may save it, and with the address as it stands in a browser
+    'stick': (f'{HERE} --state 0.3,4 --shot 3,a.png --exit-after 14', ['set up from the USB stick', GPS, '[ha] published'],
+              {'UH1/CarToHa.txt': b'\xef\xbb\xbf# my car\r\nserver = http://127.0.0.1:8123/\r\ntoken = NEWTOKEN.a-b_c\r\n'}),
+    'stick-utf16': (f'{HERE} --state 0.3,4 --exit-after 4', ['set up from the USB stick'],
+                    {'ha.a': HA_OFF, 'UH1/CarToHa.txt.txt': b'\xff\xfe' + 'Token: "NEWTOKEN.a-b_c"\r\nServer: 127.0.0.1\r\nPort: 8124\r\nPrefix: v60\r\nPublish: no'.encode('utf-16-le')}, ['sim: sent']),
+    # nothing of these may be used, least of all a server without a token
+    'stick-no-token': (f'{HERE} --state 0.3,4 --shot 3,a.png --exit-after 4', ['CarToHa.txt: no token in it'], {'ha.a': HA_OFF, 'UH1/CarToHa.txt': b'server = 10.9.8.7\ntoken =\n'}, ['set up from']),
+    'stick-http-out': (f'{HERE} --state 0.3,4 --exit-after 4', ['CarToHa.txt: over the internet only https'], {'ha.a': HA_OFF, 'UH1/CarToHa.txt': b'server = http://ha.example.org\ntoken = NEWTOKEN\n'}, ['set up from']),
+    # https over the internet: a round of all requests on one connection, and nothing for a server that cannot prove its name
+    'https': (f'{HERE} --tls good.pem --state 0.3,4 --shot 11,a.png --exit-after 36', ['secure connection, TLSv1.2 ECDHE-ECDSA', GPS, 'volvo_speed', '[ha] published'], OUT),
+    'https-rsa': (f'{HERE} --tls rsa.pem --state 0.3,4 --exit-after 12', ['secure connection, TLSv1.2 ECDHE-RSA', GPS, '[ha] published'], OUT),
+    'https-token': (f'{HERE} --tls good.pem --http 401 --state 0.3,4 --exit-after 12', ['publish failed: Status(401)'], OUT),
+    'https-name': (f'{HERE} --tls name.pem --state 0.3,4 --exit-after 12', ['publish failed: Tls(56)'], OUT, ['sim: sent']),
+    'https-old': (f'{HERE} --tls old.pem --state 0.3,4 --exit-after 12', ['publish failed: Tls(54)'], OUT, ['sim: sent']),
+    'https-stranger': (f'{HERE} --tls good.pem --state 0.3,4 --exit-after 12', ['publish failed: Tls(62)'], OUT, ['sim: sent']),
+    'https-no-clock': (f'{HERE} --tls good.pem --no-clock --state 0.3,4 --exit-after 12', ['publish failed: Tls(54)'], OUT, ['sim: sent']),
+    'https-firewall-1': (f'{HERE} --tls good.pem --firewall 1 --state 0.3,4 --exit-after 14', ['Connect(10013)', 'way 1', '[ha] published'], OUT, ['way 2']),
+    'https-firewall-3': (f'{HERE} --tls good.pem --firewall 3 --late --state 0.3,4 --exit-after 17', ['way 3', 'addresses (2)', '[ha] published'], OUT),
+    'stick-bad-token': (f'{HERE} --state 0.3,4 --exit-after 4', ['CarToHa.txt: the token has'], {'ha.a': HA_OFF, 'UH1/CarToHa.txt': b'server = 127.0.0.1\ntoken = NEW TOKEN\n'}, ['set up from']),
+    'token': (f'{HERE} --http 401 --state 0.3,4 --exit-after 4', ['publish failed: Status(401)'], {'ha.a': HA_ON}),
 }
+# what must be kept in the end: the settings, and the file that counts the tries
+SETTINGS = {'stick': b'127.0.0.1\n8123\nNEWTOKEN.a-b_c\nvolvo\n1', 'stick-utf16': b'127.0.0.1\n8124\nNEWTOKEN.a-b_c\nv60\n0',
+            'https': b'https://ha.example.org\n443\nNEWTOKEN.a-b_c\nvolvo\n1', 'stick-no-token': HA_OFF[16:], 'stick-http-out': HA_OFF[16:], 'stick-bad-token': HA_OFF[16:]}
+TRIES = {'car': b'0', 'car-ends-it': b'2', 'held-back': b'1', 'no-library': b'1'}
+
+
+def certificates():
+    """A stand-in for one of the authorities in host/roots.h, and what it has signed. The app itself knows no test authority:
+    in a copy of the program, one real authority's public key is replaced by the stand-in's."""
+    day = datetime.timedelta(days=1)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    roots = (Path(__file__).resolve().parents[1] / 'host/roots.h').read_text().split('/* GTS Root R4,')[1]
+    dn, q = (bytes(map(int, m.replace('\n', '').rstrip(', ').split(','))) for m in re.findall(r'\{\n([\d,\s]+)\}', roots)[:2])
+    printable = _ASN1Type.PrintableString
+    ca = x509.Name([x509.NameAttribute(NameOID.COUNTRY_NAME, 'US'), x509.NameAttribute(NameOID.ORGANIZATION_NAME, 'Google Trust Services LLC', printable),
+                    x509.NameAttribute(NameOID.COMMON_NAME, 'GTS Root R4', printable)])
+    assert ca.public_bytes() == dn
+    ca_key = ec.generate_private_key(ec.SECP384R1())
+    (out / 'certs').mkdir(parents=True)
+    for name, host, key, end in (('good', 'ha.example.org', ec.generate_private_key(ec.SECP256R1()), 30), ('rsa', '*.example.org', rsa.generate_private_key(65537, 2048), 30),
+                                 ('name', 'ha.example.net', ec.generate_private_key(ec.SECP256R1()), 30), ('old', 'ha.example.org', ec.generate_private_key(ec.SECP256R1()), -2)):
+        c = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, host)])).issuer_name(ca).public_key(key.public_key())
+             .serial_number(x509.random_serial_number()).not_valid_before(now - 40 * day).not_valid_after(now + end * day)
+             .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), False).sign(ca_key, hashes.SHA384()))
+        (out / f'certs/{name}.pem').write_bytes(c.public_bytes(serialization.Encoding.PEM) + key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    shutil.copytree(pkg, out / 'pkg-test')
+    exe = (pkg / 'cartoha.exe').read_bytes()
+    assert exe.count(q) == 1
+    (out / 'pkg-test/cartoha.exe').write_bytes(exe.replace(q, ca_key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)))
 
 
 def scene(name):
-    args, want, seed = SCENES[name]
+    args, want, seed, never = (*SCENES[name], [])[:4]
     d = out / name
-    data = d / 'root/HDD3/Qt/0x000000C0/data'
+    data = d / 'root/HDD3/Qt/0x000000E7/data'
     data.mkdir(parents=True)
     (d / 'root/UH1').mkdir()
+    (d / 'root/Windows').mkdir()
     (data / 'view.log').write_bytes('the run before'.encode('utf-16-le'))
     for rec, raw in (seed or {}).items():
-        (data / f'{rec}.a').write_bytes(raw)
+        (d / 'root' / rec if '/' in rec else data / rec).write_bytes(raw)
+    args = re.sub(r'\w+\.pem', lambda m: str(out / 'certs' / m[0]), args)
+    program = out / 'pkg-test' if '--tls' in args and name != 'https-stranger' else pkg
     args = re.sub(r'(?<=,)(\w+\.png)', lambda m: str(d / m[1]), args)
-    # a PC has no Victoria vehicle interface, so QtVictoriaIF.dll never loads here: the app then
-    # falls back to its built-in simulated telemetry source (src/telemetry.rs).
-    p = subprocess.run([str(SIM), str(pkg / 'sensusha.exe'), '--id', '0x000000C0', '--sdk', str(SDK),
-                        '--without', 'qtvictoriaif.dll', '--root', str(d / 'root'), *args.split()],
-                       capture_output=True, text=True, timeout=60)
+    no_car = [] if '--car ' in args else ['--without', 'qtvictoriaif.dll']
+    p = subprocess.run([str(SIM), str(program / 'cartoha.exe'), '--id', '0x000000E7', '--sdk', str(SDK),
+                        *no_car, '--root', str(d / 'root'), *args.split()],
+                       capture_output=True, text=True, timeout=90)
     log = p.stdout + p.stderr
     (d / 'log.txt').write_text(log)
-    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * bool(p.returncode)
-    bad += [f'no {t!r} in the log' for t in want if t not in log]
+    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'more-ends-it') else 0))
+    bad += [f'no {t!r} in the log' for t in want if t not in log] + [f'{t!r} is in the log' for t in never if t in log]
+    if name in SETTINGS:
+        kept = max((f.read_bytes() for f in data.glob('ha.?')), key=lambda b: struct.unpack('<I', b[4:8]), default=b'')[16:]
+        if kept != SETTINGS[name]:
+            bad.append(f'settings kept: {kept}')
+        bad += [f'{f} was changed' for f, raw in seed.items() if '/' in f and (d / 'root' / f).read_bytes() != raw]
+    if name in TRIES and (data / 'car-tries.txt').read_bytes() != TRIES[name]:
+        bad.append(f'tries: {(data / "car-tries.txt").read_bytes()}')
+    written = b''.join(f.read_bytes() for f in (d / 'root').rglob('*.log')).decode('utf-16-le', 'ignore')
+    bad += [f'{t} is in the app\'s own log' for t in ('51.477', '185320440', 'TESTTOKEN', 'NEWTOKEN', '192.168.1.50', '10.9.8.7', 'ha.example') if t in written]
     bad += [f'no {s}' for s in re.findall(r'\w+\.png', SCENES[name][0]) if not (d / s).exists()]
-    bad += [f'{f} is not on the USB stick' for f in ('SensusHa.log', 'SensusHa-before.log') if not (d / 'root/UH1' / f).exists()]
+    bad += [f'{f} is not on the USB stick' for f in ('CarToHa.log', 'CarToHa-before.log') if name != 'car-ends-it' and not (d / 'root/UH1' / f).exists()]
+    if name in ('more', 'more-ends-it', 'more-left-out'):
+        kept = (data / 'more-tries.txt').read_bytes()
+        if kept != (b'well' if name == 'more' else VERSION + b' 2'):
+            bad.append(f'tries of more: {kept}')
+    if name.startswith('check'):
+        f = d / 'root/UH1/CarToHa-check.txt'
+        text = f.read_text(encoding='utf-8') if f.exists() else ''
+        if ('what the car' in text) == (name == 'check-moving'):
+            bad.append('the result is not on the stick, or should not be there')
+        if '192.168.43' in text or (name == 'check' and 'CEM 1a01 40cd Battery: Battery 12.4 V [0128]' not in text):
+            bad.append(f'the result on the stick: {text}')
+    if name == 'more' and (d / 'root/UH1/CarToHa-names.txt').read_text().split() != sorted(NAMES):
+        bad.append('the names are not on the stick')
+    if name == 'refused' and log.count(': way ') != 9:
+        bad.append(f"asked {log.count(': way ')} times, not three rounds of three")
+    if name == 'drive':
+        sent = [int(v) for v in re.findall(r'volvo_speed .*?"state":(\d+),', log)]
+        if not any(sent) or any(not 48 <= v <= 52 for v in sent):
+            bad.append(f'speeds sent: {sent}, not about 50')
+    if name == 'https' and log.count('sim: secure connection') != 2:
+        bad.append('not one connection for each of two rounds')
     if name == 'idle':
         fps = [1000 * int(m[1]) / int(m[2]) for m in re.finditer(r'(\d+) frames in (\d+) ms', log)][1:]
         if fps and max(fps) > 5:
@@ -90,12 +264,45 @@ def pictures():
     full = pic('full/a.png')
     if not any(min(full.getpixel((x, y))) > 180 for x in range(50, 300) for y in range(170, 230)):
         bad.append('the full screen shows no readouts')
+    # the whole form fits, down to the button that saves
+    accent = lambda p, x, y: p.getpixel((x, y))[2] > 230 and p.getpixel((x, y))[1] < 215
+    row = lambda p, y: sum(min(p.getpixel((x, y))) > 180 for x in range(60, 620))
+    a, b, c = (pic(f'eye/{n}.png') for n in 'abc')
+    if not accent(a, 620, 734):
+        bad.append('the button that saves is not on the screen')
+    # the eye shows the whole token, several lines of it, without the keyboard, and hides it again
+    for p, name in ((b, 'eye'), (pic('eye-typing/b.png'), 'eye-typing')):
+        if not all(any(row(p, y) > 20 for y in range(top, top + 16)) for top in (634, 656, 678)) or p.getpixel((500, 890)) != p.getpixel((20, 660)):
+            bad.append(f'{name}: the token is not shown')
+    if a.crop((40, 600, 710, 760)).tobytes() != c.crop((40, 600, 710, 760)).tobytes():
+        bad.append('the token is not hidden again')
+    # the field that is typed in stands above the keyboard, and a finger moves the page
+    a, b, c = (pic(f'keyboard/{n}.png') for n in 'abc')
+    lines = [y for y in range(500, 640) if accent(b, 300, y)]
+    if not lines or lines[-1] - lines[0] < 60:
+        bad.append('the keyboard covers the field')
+    if b.getpixel((400, 64)) == a.getpixel((400, 64)) or c.getpixel((400, 64)) != a.getpixel((400, 64)):
+        bad.append('the page does not scroll')
+    # what "Check car" says is brought into sight: the page has gone up, and there is text above its end
+    a, b = pic('check/a.png'), pic('check/b.png')
+    if a.getpixel((400, 64)) == b.getpixel((400, 64)) or sum(any(min(b.getpixel((x, y))) > 180 for x in range(60, 620)) for y in range(700, 860)) < 40:
+        bad.append('the result of the check is not in sight')
+    # no text may widen the page: the cards end inside it, with a margin before the scroll bar, and there is no bar below
+    for name in ('car', 'held-back', 'no-library', 'refused', 'settings', 'stick', 'stick-no-token', 'https', 'drive', 'check'):
+        p = pic(f'{name}/a.png')
+        page, card = p.getpixel((20, 660)), p.getpixel((500, 300))
+        if page == card or p.getpixel((730, 660)) != page or any(p.getpixel((500, y)) != page for y in range(896, 911)):
+            bad.append(f'{name}: the page is wider than the screen')
     return bad
 
 
 shutil.rmtree(out, ignore_errors=True)
-with ThreadPoolExecutor(6) as pool:
-    results = dict(zip(SCENES, pool.map(scene, SCENES)))
+certificates()
+with ThreadPoolExecutor(8) as pool:
+    # the longest first, so that none is left over to run alone at the end
+    order = sorted(SCENES, key=lambda n: -float(re.search(r'--exit-after ([\d.]+)', SCENES[n][0])[1]))
+    done = dict(zip(order, pool.map(scene, order)))
+results = {name: done[name] for name in SCENES}
 results['pictures'] = pictures() if not any(results.values()) else ['not looked at']
 for name, bad in results.items():
     print('PASS' if not bad else 'FAIL', name, *bad, sep='  ')

@@ -5,6 +5,8 @@ import { Theme } from "theme.slint";
 export global Keys {
     in-out property <bool> numbers;
     in-out property <bool> open;            // src/lib.rs: a field has the focus, and the finger is off the screen
+    in-out property <length> bottom;        // of the field that got the focus last, in the window
+    out property <length> height: (root.numbers ? 5 : 4) * 46px + 8px;
     callback press(string);
 }
 
@@ -49,7 +51,7 @@ component Row inherits HorizontalLayout {
 export component Keyboard inherits Rectangle {
     property <int> page;                    // 0 letters, 1 signs, 2 more letters
     property <bool> capital;
-    height: (Keys.numbers ? 5 : 4) * 46px + 8px;
+    height: Keys.height;
     background: Theme.card;
     TouchArea { }                           // a miss between two keys is not for what lies below
     if Keys.numbers: VerticalLayout {

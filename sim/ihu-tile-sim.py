@@ -15,6 +15,12 @@ the two take turns, a few milliseconds each. Qt, OpenGL and the HMI may be calle
   ihu-tile-sim.py app.exe --tap 2,380,600 --drag 4,384,800,384,400 --state 6,2 --shot 3,a.png --exit-after 8
 """
 import importlib.util
+import math
+import os
+import re
+import select
+import socket
+import ssl
 import struct
 import sys
 import threading
@@ -29,6 +35,7 @@ import glfw  # noqa: E402
 
 PLACES = {2: (0, 0, 0, 0, 0, 0, 2), 3: (8, 320, 748, 576, 8, 499, 3), 4: (10, 56, 748, 856, 10, 56, 4)}
 QT, IVI = ('qt5core.dll', 'qt5gui.dll', 'qt5quick.dll', 'qt5qml.dll'), 'iviextension.dll'
+VIC = 'qtvictoriaif.dll'
 GL_SET = {'viewport': (0xBA2, 4), 'program': (0x8B8D, 1), 'array buffer': (0x8894, 1), 'texture unit': (0x84E0, 1),
           'texture': (0x8069, 1), 'unpack alignment': (0xCF5, 1)}
 
@@ -48,9 +55,9 @@ class TileSim(S.Sim):
         super().__init__(o)
         self.next_stub = self.stub('sim', 'qt_next')
         self.args = self.alloc(16)
-        self.loop = self.alloc(64)          # ARM: while ((r0 = next())) r0(args[0..3])
-        self.wr(self.loop, struct.pack('<12I', 0xE92D4010, 0xE59FC01C, 0xE12FFF3C, 0xE3500000, 0x08BD8010, 0xE1A04000,
-                                       0xE59FC00C, 0xE89C000F, 0xE12FFF34, 0xEAFFFFF6, self.next_stub, self.args))
+        self.loop = self.alloc(64)          # ARM: while ((r0 = next())) r0(args[0..3], and five more on the stack)
+        self.wr(self.loop, struct.pack('<14I', 0xE92D4010, 0xE24DD018, 0xE59FC020, 0xE12FFF3C, 0xE3500000, 0x028DD018, 0x08BD8010, 0xE1A04000,
+                                       0xE59FC00C, 0xE89C000F, 0xE12FFF34, 0xEAFFFFF5, self.next_stub, self.args))
 
     def problem(self, s):
         self.problems.append(s)
@@ -72,6 +79,7 @@ class TileSim(S.Sim):
         if threading.get_ident() != self.gui: return self.rest(wait)
         if self.error: raise S.SimError(self.error)
         if self.exit_code is not None: raise S.GuestExit(self.exit_code)      # a second thread ended the program
+        self.fixes()
         if wait > 0: self.rest(wait)
         super().pump()
 
@@ -120,51 +128,294 @@ class TileSim(S.Sim):
         if name == 'qt_next':
             return self.qt_next
         if dll == 'ws2.dll':                             # the app's winsock loopback (see ws2_* below)
-            return getattr(self, 'ws2_' + name, None)
+            return self.o.real_net and getattr(self, 'net_' + name, None) or getattr(self, 'ws2_' + name, None)
+        if dll == VIC and self.o.car:
+            return getattr(self, 'v_' + name.split('@@')[0].lstrip('?').replace('@', '_'), None) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
+        if dll == 'iphlpapi.dll': return getattr(self, 'i_' + name, None)
+        if dll == 'fwpuclnt.dll': return getattr(self, 'f_' + name, None)
         if dll in QT or dll == IVI:
             short = name.split('@@')[0].lstrip('?') if not name.startswith('??') else name[2:].split('@@')[0]
             return getattr(self, 'q_' + short.replace('@', '_'), None)
         return super().find(dll, name)
+
+    # ---- WS2.dll on this PC's own network, with --real-net: https to that one name only. What is sent is never printed. ----
+    def net_socket(self, *_):
+        fd = getattr(self, '_ws2next', 0x6000)
+        self._ws2next = fd + 1
+        self.__dict__.setdefault('_net', {})[fd] = None
+        return fd
+    def net_gethostbyname(self, name, *_):
+        host = self.cstr(name).decode()
+        if host != self.o.real_net: self.problem('another server than the one allowed'); self.why = 11001; return 0
+        try: self._ips = [socket.inet_aton(a) for a in socket.gethostbyname_ex(host)[2]][:4]
+        except OSError: self.why = 11001; return 0
+        at = self.alloc(4 * len(self._ips)); self.wr(at, b''.join(self._ips))
+        lst = self.alloc(4 * len(self._ips) + 4)
+        for i in range(len(self._ips)): self.w32(lst + 4 * i, at + 4 * i)
+        he = self.alloc(16); self.w32(he + 8, 2 | (4 << 16)); self.w32(he + 12, lst)
+        return he
+    def net_connect(self, s, addr, length, *_):
+        ip, port = self.rd(addr + 4, 4), int.from_bytes(self.rd(addr + 2, 2), 'big')
+        if ip not in getattr(self, '_ips', []) or port != 443: self.problem('a connection that is not allowed'); self.why = 10013; return 0xFFFFFFFF
+        try: self._net[s] = socket.create_connection((socket.inet_ntoa(ip), port), 8)
+        except OSError: self.why = 10060; return 0xFFFFFFFF
+        print('sim: connected to the real server')
+        return 0
+    def net_select(self, n, rd, wr, ex, tv, *_):
+        s = self._net[self.r32((rd or wr) + 4)]
+        ok = bool(wr) or bool(select.select([s], [], [], self.r32(tv) + self.r32(tv + 4) / 1e6)[0])
+        if ok: self.w32(ex, 0)
+        return int(ok)
+    def net_send(self, s, buf, length, flags, *_):
+        try: self._net[s].sendall(self.rd(buf, length)); return length
+        except OSError: self.why = 10054; return 0xFFFFFFFF
+    def net_recv(self, s, buf, length, flags, *_):
+        try: d = self._net[s].recv(length)
+        except OSError: self.why = 10054; return 0xFFFFFFFF
+        self.wr(buf, d)
+        return len(d)
+    def net_closesocket(self, s, *_):
+        c = self._net.pop(s, None)
+        if c: c.close()
+        return 0
 
     # ---- WS2.dll loopback -------------------------------------------------------------------
     # A tiny Winsock stand-in so the Home Assistant publish path (src/sys/net.rs -> http -> ha)
     # can be exercised off-car: every connection "succeeds" and answers one HTTP 200. It is not a
     # network; it only proves the request is formed and the reply is parsed. ha::publish runs on a
     # worker thread, which this sim runs cooperatively, so the whole path is covered.
+    why = late_why = 0
     def ws2_WSAStartup(self, ver, data, *_): return 0
-    def ws2_WSAGetLastError(self, *_): return 0
+    def ws2_WSAGetLastError(self, *_): return self.why
     def ws2_socket(self, af, ty, proto, *_):
         fd = getattr(self, '_ws2next', 0x6000)
         self._ws2next = fd + 1
-        self.__dict__.setdefault('_ws2socks', {})[fd] = {'resp': b'', 'rpos': 0}
+        self.__dict__.setdefault('_ws2socks', {})[fd] = {'in': b'', 'out': b'', 'tls': None}
         return fd
     def ws2_ioctlsocket(self, s, cmd, arg, *_): return 0
+    def passes(self, ip):
+        """the firewall. Of a name's two addresses a registration opens the second only, as was seen in a car"""
+        if not self.o.firewall: return True
+        if ip in self.NAME: return 3 in self.opened if self.o.firewall == 3 else self.o.firewall in self.opened and ip == self.NAME[1]
+        return self.o.firewall in self.opened
     def ws2_connect(self, s, addr, length, *_):
-        so = self.__dict__.setdefault('_ws2socks', {}).get(s)
-        if so is not None:
-            so['resp'] = b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n'
-        return 0
-    def ws2_select(self, n, rd, wr, ex, tv, *_): return 1   # always ready
-    def ws2_getsockopt(self, s, level, name, val, length, *_):
-        self.w32(val, 0)                                     # SO_ERROR = 0 (connected)
-        return 0
-    def ws2_send(self, s, buf, length, flags, *_): return length
-    def ws2_recv(self, s, buf, length, flags, *_):
-        so = self.__dict__.setdefault('_ws2socks', {}).get(s)
-        if not so:
+        so = self._ws2socks[s]
+        ip, port = self.rd(addr + 4, 4), int.from_bytes(self.rd(addr + 2, 2), 'big')
+        if ip[:2] in (b'\xc6\x12', b'\xc6\x13'): return self.car_connect(so, ip, port)
+        self.why = self.o.net_error or (0 if self.passes(ip) else 10013)
+        if not self.why and self.o.tls:
+            if port != 443: self.problem(f'https to port {port}')
+            c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            c.load_cert_chain(self.o.tls)
+            so['bio'] = ssl.MemoryBIO(), ssl.MemoryBIO()
+            so['tls'] = c.wrap_bio(*so['bio'], server_side=True)
+            so['shaken'] = False
+        if self.why and self.o.late: self.late_why, self.why = self.why, 10035
+        else: self.late_why = 0
+        return 0xFFFFFFFF if self.why else 0
+    def ws2_select(self, n, rd, wr, ex, tv, *_):          # always ready; a connection that failed is in the error set only
+        so = self._ws2socks[self.r32((rd or wr) + 4)]
+        if 'car' in so and rd and not so['out'] and not so.get('ended'):
+            time.sleep(min(0.2, self.r32(tv) + self.r32(tv + 4) / 1e6))
             return 0
-        data = so['resp'][so['rpos']:so['rpos'] + length]
+        self.w32((rd or wr) if self.late_why else ex, 0)
+        self.why = 0
+        return 1
+    def ws2_getsockopt(self, s, level, name, val, length, *_):
+        self.w32(val, self.late_why)                         # SO_ERROR: 0 is connected
+        return 0
+    def answer(self, so):
+        """to every whole request, on the same connection; with https in chunks, as Cloudflare does"""
+        out = b''
+        while b'\r\n\r\n' in so['in']:
+            head, rest = so['in'].split(b'\r\n\r\n', 1)
+            n = int((re.search(rb'(?i)content-length: *(\d+)', head) or [0, 0])[1])
+            get, admin = head.startswith(b'GET '), re.match(rb'POST /api/(states|template)', head)
+            if get and n: self.problem('a GET with a body')
+            status = 401 if admin and self.o.not_admin else self.o.http
+            body = b'{"message":"API running."}' if get and not self.o.other_server else b'{"a":1}'
+            if len(rest) < n: break
+            print('sim: sent', (head + b' |  | ' + rest[:n]).decode().replace('\r\n', ' | '))
+            so['in'] = rest[n:]
+            out += f'HTTP/1.1 {status} X\r\n'.encode() + (b'Transfer-Encoding: chunked\r\n\r\n%x\r\n%b\r\n2;x=y\r\n%b\r\n0\r\n\r\n' % (len(body) - 2, body[:-2], body[-2:]) if so['tls'] else b'Content-Length: %d\r\n\r\n%b' % (len(body), body))
+        return out
+    def ws2_send(self, s, buf, length, flags, *_):
+        so, data = self._ws2socks[s], self.rd(buf, length)
+        if 'car' in so: self.car_send(so, data); return length
+        if not so['tls']:
+            so['in'] += data
+            so['out'] += self.answer(so)
+            return length
+        if b'Bearer' in data or b'latitude' in data: self.problem('sent for all to read')
+        (into, out), t = so['bio'], so['tls']
+        into.write(data)
+        try:
+            if not so['shaken']:
+                t.do_handshake()
+                so['shaken'] = True
+                print('sim: secure connection,', t.version(), t.cipher()[0])
+            while got := t.read(65536):
+                so['in'] += got
+                if reply := self.answer(so): t.write(reply)
+        except ssl.SSLWantReadError: pass
+        except ssl.SSLError as e: print('sim: the app has refused:', e.reason)
+        so['out'] += out.read()
+        return length
+    def ws2_recv(self, s, buf, length, flags, *_):
+        so = self._ws2socks[s]
+        if 'car' in so: length = min(length, 5)              # in pieces, as a network may bring it
+        data, so['out'] = so['out'][:length], so['out'][length:]
         self.wr(buf, data)
-        so['rpos'] += len(data)
         return len(data)
     def ws2_closesocket(self, s, *_):
-        self.__dict__.setdefault('_ws2socks', {}).pop(s, None)
+        self._ws2socks.pop(s, None)
         return 0
-    def ws2_gethostbyname(self, name, *_):                   # resolves anything to 127.0.0.1
-        addr = self.alloc(4); self.wr(addr, b'\x7f\x00\x00\x01')
-        lst = self.alloc(8); self.w32(lst, addr); self.w32(lst + 4, 0)
+    # ---- the car's own gateway, with --gateway: diagnostics over IP, written from ISO 13400-2 and ISO 14229 ----
+    GATE = b'\xc6\x12\x20\x01'
+    VALUES = {(0x1A01, 0x40CD): '0128', (0x1A01, 0x4028): '033e', (0x1A01, 0x4090): '1f80', (0x1A01, 0x40D3): '3c', (0x1801, 0x61BB): '01e240', (0x1801, 0xD903): '1068',
+              (0x1A11, 0x9843): '66', (0x1630, 0xF42F): '99', (0x1630, 0xF446): '2d', (0x1630, 0xF405): '7d', (0x1630, 0xF40C): '0c80', (0x1630, 0xF40D): '00', (0x1632, 0xDA85): 'ff00'}
+    def car_connect(self, so, ip, port):
+        gate = b'\xc6\x12\x22\x01' if self.o.gateway == 'moved' else self.GATE
+        if port != 13400: self.problem(f'port {port} of the car')
+        self.why = 10013 if self.o.firewall and ip not in self.car_rules else 10060 if not self.o.gateway or ip != gate else 0
+        print('sim: to the car', '.'.join(map(str, ip)), self.why)
+        if self.why: return 0xFFFFFFFF
+        so.update(car=True, inside=False)
+        return 0
+    def car_send(self, so, data):
+        if so.get('ended'): return
+        so['in'] += data
+        def reply(kind, body): so['out'] += struct.pack('>BBHI', 2, 0xFD, kind, len(body)) + body
+        while len(so['in']) >= 8 and not so.get('ended'):
+            v, nv, kind, n = struct.unpack('>BBHI', so['in'][:8])
+            if (v, nv) != (2, 0xFD): self.problem('not the head of the standard')
+            if len(so['in']) < 8 + n: return
+            b, so['in'] = so['in'][8:8 + n], so['in'][8 + n:]
+            mode = self.o.gateway
+            if kind == 5:
+                if b[:2] != b'\x0e\x80' or any(b[2:]) or n not in (7, 11): self.problem(f'asked to be let in with {b.hex()}')
+                print(f'sim: the car is asked to let it in, {n} bytes')
+                if mode == 'mute' or mode == 'extra' and n == 7: so['ended'] = True
+                else:
+                    so['inside'] = mode != 'refuses'
+                    reply(6, b[:2] + b'\x10\x01' + (b'\x04' if mode == 'refuses' else b'\x10') + bytes(4))
+                    reply(7, b'')
+            elif kind == 8: print('sim: still there')
+            elif kind == 0x8001:
+                to, uds = int.from_bytes(b[2:4], 'big'), b[4:]
+                print(f'sim: the car is asked {to:04x} {uds.hex()}')
+                if not so['inside']: self.problem('asked without having been let in')
+                if len(uds) != 3 or uds[0] != 0x22 or (to, int.from_bytes(uds[1:], 'big')) not in self.VALUES: self.problem('a request that is not on the list of what may be read')
+                say = lambda d: reply(0x8001, b[2:4] + b[:2] + d)
+                if mode == 'part' and to == 0x1801: reply(0x8003, b[2:4] + b[:2] + b'\x03'); continue
+                reply(0x8002, b[2:4] + b[:2] + b'\0')
+                if mode == 'asleep' or mode == 'part' and to == 0x1A11: continue
+                if mode == 'part' and to == 0x1630: say(b'\x7f\x22\x31'); continue
+                if to == 0x1A01: say(b'\x7f\x22\x78'); say(b'\x62\x12\x34\x99')       # "wait", and something late
+                say(b'\x62' + uds[1:] + bytes.fromhex(self.VALUES[to, int.from_bytes(uds[1:], 'big')]))
+                if mode == 'breaks' and to == 0x1801: so['ended'] = True
+            else: self.problem(f'a message of kind {kind:#06x} to the car')
+    def i_GetAdaptersInfo(self, buf, size, *_):
+        if not self.o.gateway: return 232
+        gate = b'198.18.34.1' if self.o.gateway == 'moved' else b'198.18.32.1'
+        nets = [(b'192.168.43.5', b'255.255.255.0', b'192.168.43.1'), (b'198.18.32.17', b'255.255.255.0', gate)]
+        if self.r32(size) < 640 * len(nets): self.w32(size, 640 * len(nets)); return 111
+        for i, (ip, mask, gw) in enumerate(nets):
+            a = bytearray(640)
+            struct.pack_into('<I', a, 0, buf + 640 * (i + 1) if i + 1 < len(nets) else 0)
+            for at, t in ((432, ip), (448, mask), (472, gw)): a[at:at + len(t)] = t
+            self.wr(buf + 640 * i, bytes(a))
+        return 0
+
+    NAME = b'\xcb\x00\x71\x01', b'\xcb\x00\x71\x02'       # 203.0.113.1 and 2: what every name stands for
+    def ws2_gethostbyname(self, name, *_):
+        at = self.alloc(8); self.wr(at, b''.join(self.NAME))
+        lst = self.alloc(12); self.w32(lst, at); self.w32(lst + 4, at + 4); self.w32(lst + 8, 0)
         he = self.alloc(16); self.w32(he + 8, 2 | (4 << 16)); self.w32(he + 12, lst)
         return he
+    def GetSystemTime(self, t, *_):
+        n = time.gmtime(0 if self.o.no_clock else None)
+        self.wr(t, struct.pack('<8H', n.tm_year, n.tm_mon, (n.tm_wday + 1) % 7, n.tm_mday, n.tm_hour, n.tm_min, n.tm_sec, 0))
+    def CeGenRandom(self, n, buf, *_): self.wr(buf, os.urandom(n)); return 1
+
+    # ---- QtVictoriaIF.dll, with --car: what the app was seen to need of it. The sizes are those of a 3.2, or as given. ----
+    def v_GetInstance_QVICIFCarSignal(self, *_): return self.__dict__.setdefault('_vcar', self.alloc(16))
+    def v_Initialize_QVICIFCarSignal(self, *_):
+        if self.o.car_crash: raise S.GuestExit(5)            # as if the unit had ended the program
+        return 0
+    def v_GetInfo_QVICIFCarSignal(self, this, out, *_):
+        if this != self._vcar: self.problem('GetInfo: this and the result are swapped')
+        n, speed, gear = self.o.car_size, 33, 1 if self.now() < 3 else 3
+        self.wr(out, (struct.pack('<12xIII4xI', gear, 2, 2, speed) + b'\1' * 1000)[:n] if n > 40 else struct.pack('<12xIII4xI8x', gear, 2, 2, speed))
+        return out
+    # more that a 3.0's might have (tests/run.py makes a file with their names)
+    def v_GetTirePressure_QVICIFCarSignal(self, this, out, *_):
+        if this != self._vcar: self.problem('GetTirePressure: this and the result are swapped')
+        self.wr(out, struct.pack('<4H', 240, 241, 242, 243 if self.now() < 15 else 199)); return out
+    def v_GetDoorOpen_QVICIFCarSignal(self, *_): return 0xABCDEF01
+    def v_GetInstance_QVICIFCarStat(self, *_): return self.__dict__.setdefault('_vstat', self.alloc(16))
+    def v_Initialize_QVICIFCarStat(self, *_): self._stat_ready = True; return 0
+    def v_GetIgnition_QVICIFCarStat(self, this, *_):
+        if self.o.more_crash: raise S.GuestExit(5)
+        if this != self._vstat or not self._stat_ready: self.problem('GetIgnition: not on its object')
+        return 3
+    def fixes(self):
+        """a position every second, from a car that stands or goes straight on"""
+        if self.now() < getattr(self, 'next_fix', 1e9): return
+        self.next_fix = self.now() + 1
+        (lat, lon), (kmh, deg) = self.o.car, self.o.car_moves if self.now() >= self.o.car_starts else (0, 0)
+        n, m = getattr(self, 'began', None) or max(self.now(), self.o.car_starts), kmh / 3.6
+        self.began = n
+        m *= max(0, self.now() - n)
+        lat, lon = lat + m * math.cos(math.radians(deg)) / 111195, lon + m * math.sin(math.radians(deg)) / 111195 / math.cos(math.radians(lat))
+        u = lambda deg: round(deg * 3_600_000) & 0xFFFFFFFF
+        self.todo.append((self.r32(self.r32(self._vcb) + 4), self._vcb, u(lon), u(lat), 0))
+    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes(range(1, 15))); return out
+    def v_GetInstance_QVICIFLocation(self, *_): return self.__dict__.setdefault('_vloc', self.alloc(16))
+    def v_Initialize_QVICIFLocation(self, *_): return 0
+    def v_SetOnEventCallback_QVICIFLocation(self, this, cb, *_): self._vcb = cb; return 0xABCD01      # a bool: the rest is rubbish
+    def v_RequestGNSSData_QVICIFLocation(self, this, on, *_):
+        self.next_fix = 0
+        return 0xABCD01
+
+    # the unit's firewall, with --firewall N: a connection is refused until the app has gone way N of host/permit.cpp
+    opened = frozenset()
+    def v_GetInstance_QVICIFStreamCore(self, *_): return self.__dict__.setdefault('_vstream', self.alloc(16))
+    def v_SetOnEventCallback_QVICIFStreamCore(self, *_): return 0xABCD01
+    def v_SetOffEventCallback_QVICIFStreamCore(self, *_): return 0xABCD01
+    def v_RequestStreamConnection_QVICIFStreamCore(self, this, url, kind, stream, none, *_):
+        s = self.rd(self.r32(url), self.r32(url + 4)).decode()
+        print('sim: registered', s)
+        self._url = s
+        return int((kind, stream) == (1, 0))
+    def v_RequestStreamControl_QVICIFStreamCore(self, this, what, *_):
+        if what: self.opened -= {1, 2}
+        else: self.opened |= {1 if self._url in ('https://192.168.1.50:443/', 'https://ha.example.org:443/') else 2 if self._url == 'http://192.168.1.50:8123/' else 0}
+        return 1
+    def f_FwpmEngineOpen0(self, server, authn, ident, session, out, *_):
+        if authn != 10 or self.r32(session + 24) != 1: self.problem('the rule would stay behind')
+        self.engines += 1
+        self.w32(out, 0x7000 + self.engines)
+        return 0
+    engines, car_rules, car_engine, home_engine = 0, frozenset(), 0, 0
+    def f_FwpmEngineClose0(self, engine, *_):
+        if engine == self.car_engine: self.car_rules = frozenset(); print("sim: the car's rules have ended")
+        elif engine == self.home_engine: self.opened -= {3}; self.rules = set(); print("sim: the home rules have ended")
+        return 0
+    def f_FwpmSubLayerAdd0(self, *_): return 0
+    def f_FwpmFilterAdd0(self, engine, f, *_):
+        n, conds, action = self.r32(f + 80), self.r32(f + 84), self.r32(f + 88)
+        got = sorted((self.r32(conds + 28 * i + 20), self.r32(conds + 28 * i + 24)) for i in range(n))
+        if len(got) == 3 and got[1] == (2, 13400):
+            ip = got[2][1].to_bytes(4, 'big')
+            if ip[:2] != b'\xc6\x12' or got[0] != (1, 6) or action != 0x1002: self.problem(f'a rule for the car that is too wide: {got}')
+            self.car_engine, self.car_rules = engine, self.car_rules | {ip}
+            return 0
+        self.home_engine = engine
+        if got not in ([(1, 6), (2, 8123), (3, 0xC0A80132)], [(1, 6), (2, 443), (3, 0xCB007101)], [(1, 6), (2, 443), (3, 0xCB007102)]) or action != 0x1002 or self.r32(f + 24) != 8: self.problem(f'the rule is not for this address and port only: {got}')
+        self.rules = getattr(self, 'rules', set()) | {got[2][1]}
+        if self.rules in ({0xC0A80132}, {0xCB007101, 0xCB007102}): self.opened |= {3}
+        return 0
 
     def load(self, d):
         super().load(d)
@@ -176,7 +427,7 @@ class TileSim(S.Sim):
                 self.w32(p, self.super_meta)
 
     def GetModuleFileNameW(self, mod, out, n, *_):
-        s = self.package + 'app\\' + Path(self.o.exe).name
+        s = '\\Windows\\QtVictoriaIF.dll' if self.mods.get(mod) == VIC else self.package + 'app\\' + Path(self.o.exe).name
         self.wr(out, (s + '\0').encode('utf-16-le'))
         return len(s)
 
@@ -191,7 +442,7 @@ class TileSim(S.Sim):
     def GetProcAddressW(self, mod, name, *_):
         dll, fn = self.mods[mod], self.wstr(name)
         if not self.find(dll, fn):
-            self.problem(f'{dll} stand-in has no {fn}')
+            if fn.split('@')[0].lstrip('?') not in self.o.no_export: self.problem(f'{dll} stand-in has no {fn}')
             return 0
         return self.stub(dll, fn)
 
@@ -320,6 +571,8 @@ class TileSim(S.Sim):
             glfw.set_mouse_button_callback(self.win, self.on_button)
             glfw.set_cursor_pos_callback(self.win, lambda *_: self.down and self.touch(2, *self.cursor()))
             glfw.set_key_callback(self.win, self.on_key)
+            if self.o.exit_after:                                   # a test: what is typed on this PC meanwhile is not for it
+                for f in (glfw.set_mouse_button_callback, glfw.set_cursor_pos_callback, glfw.set_key_callback): f(self.win, None)
         self.visible = self.update_wanted = True
         return 0
 
@@ -413,6 +666,8 @@ class TileSim(S.Sim):
         self.emit('frameSwapped')
 
     def qt_next(self, *_):
+        # w3, w4, w5, satellites, how many: what the position's callback gets beyond its first four
+        self.wr(self.uc.reg_read(S.A.UC_ARM_REG_SP), struct.pack('<5I', 0x011B0C1A, 0x15092B10, 0, 0, 9))
         while True:
             self.pump()
             t = self.now()
@@ -475,6 +730,23 @@ def main():
     ap.add_argument('--shot', action='append', default=[], type=lambda s: (float(s.split(',', 1)[0]), s.split(',', 1)[1]), metavar='T,FILE.png')
     ap.add_argument('--signal', action='append', default=[], type=lambda s: (float(s.split(',')[0]), s.split(',')[1]), metavar='T,NAME', help='a signal without arguments from main.qml')
     ap.add_argument('--without', action='append', default=[], metavar='DLL', help='a DLL that cannot be loaded')
+    ap.add_argument('--car', type=lambda s: tuple(map(float, s.split(','))), metavar='LAT,LON', help='a stand-in for QtVictoriaIF.dll, with the car there')
+    ap.add_argument('--car-moves', type=lambda s: tuple(map(float, s.split(','))), default=(0, 0), metavar='KMH,DEGREES')
+    ap.add_argument('--car-starts', type=float, default=0, metavar='T', help='it stands until then')
+    ap.add_argument('--gateway', choices=('good', 'moved', 'extra', 'refuses', 'mute', 'part', 'asleep', 'breaks'), help="the car's own network has a gateway that does this")
+    ap.add_argument('--real-net', metavar='NAME', help='https goes to this server over the real network, and nowhere else')
+    ap.add_argument('--not-admin', action='store_true')
+    ap.add_argument('--other-server', action='store_true')
+    ap.add_argument('--more-crash', action='store_true')
+    ap.add_argument('--car-size', type=int, default=40, help='bytes that its GetInfo writes')
+    ap.add_argument('--car-crash', action='store_true', help='it ends the program')
+    ap.add_argument('--no-export', action='append', default=[], metavar='NAME', help='a function it does not have')
+    ap.add_argument('--http', type=int, default=200, help='what every request is answered with')
+    ap.add_argument('--tls', metavar='CERTIFICATE.pem', help='the server speaks https, with this')
+    ap.add_argument('--no-clock', action='store_true', help='the unit thinks it is 1970')
+    ap.add_argument('--firewall', type=int, default=0, metavar='1|2|3', help='which way of host/permit.cpp opens the network')
+    ap.add_argument('--late', action='store_true', help='a failed connection is only told by select')
+    ap.add_argument('--net-error', type=int, default=0, help='every connection fails with this')
     ap.add_argument('--exit-after', type=float)
     ap.add_argument('--root', default=HERE / 'root')
     ap.add_argument('--sdk', default=HERE.parent / 'OpenIHU/sdk')

@@ -27,7 +27,7 @@ def conf(key, default=None):
 
 pid = conf('PackageID')
 ver = conf('VersionName')
-src = HERE / 'dist' / f'sensus-ha-{ver}.zip'
+src = HERE / 'dist' / f'car-to-ha-{ver}.zip'
 if not src.exists():
     sys.exit(f'{src} is missing — run `make dist` first')
 
@@ -39,18 +39,18 @@ dst.write_bytes(data)
 
 index = {
     'format': 1,
-    'name': 'Sensus HA',
+    'name': 'Car to HA',
     'apps': [{
         'id': pid,
         'name': conf('ApplicationName'),
         'version': ver,
-        'versionCode': int(conf('VersionCode', '1')),
+        'versionCode': int(conf('Version')),
         'summary': conf('Summary'),
         'author': conf('Author'),
         'url': f'packages/{dst.name}',
         'size': len(data),
         'sha256': hashlib.sha256(data).hexdigest(),
-        'ihu': ['3.2'],
+        'ihu': conf('IHU').split(),
     }],
 }
 (HERE / 'spappstore.json').write_text(json.dumps(index, indent=2) + '\n')

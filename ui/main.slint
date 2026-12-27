@@ -29,8 +29,59 @@ component Field inherits VerticalLayout {
     LineEdit {
         text <=> root.text;
         input-type: root.input-type;
-        changed has-focus => { if self.has-focus { Keys.numbers = root.numbers; } }
+        changed has-focus => {
+            if self.has-focus {
+                Keys.numbers = root.numbers;
+                Keys.bottom = self.absolute-position.y + self.height;
+            }
+        }
         accepted => { self.clear-focus(); }
+    }
+}
+
+// The token: dots, or all of it. The eye of LineEdit itself gives the field the focus too, and the keyboard then hides both.
+component Secret inherits Rectangle {
+    in property <string> label;
+    in-out property <string> text;
+    property <bool> shown;
+    VerticalLayout {
+        spacing: 4px;
+        title := Text { text: root.label; color: Theme.dim; font-size: 13px; font-weight: 500; }
+        if !root.shown: field := LineEdit {
+            text <=> root.text;
+            input-type: InputType.password;
+            changed has-focus => {
+                if self.has-focus {
+                    Keys.numbers = false;
+                    Keys.bottom = self.absolute-position.y + self.height;
+                }
+            }
+            accepted => { self.clear-focus(); }
+        }
+        if root.shown: Rectangle {
+            border-width: 1px;
+            border-color: Theme.dim;
+            border-radius: 4px;
+            VerticalLayout {
+                padding: 10px;
+                padding-right: 56px;
+                Text { min-height: 36px; text: root.text; color: Theme.text; font-size: 14px; wrap: char-wrap; vertical-alignment: center; }
+            }
+        }
+    }
+    Rectangle {                                 // over the eye of LineEdit; it stays there when the token takes more lines
+        x: parent.width - self.width - 3px;
+        y: title.height + 4px + 3px;
+        width: 50px;
+        height: 50px;
+        background: Theme.card;
+        Image { width: 26px; height: 26px; source: root.shown ? @image-url("icons/eye-off.svg") : @image-url("icons/eye.svg"); colorize: Theme.text; }
+        TouchArea {
+            clicked => {
+                root.shown = !root.shown;
+                TextInputInterface.text-input-focused = false;  // the field goes, and with it the keyboard
+            }
+        }
     }
 }
 
@@ -43,14 +94,16 @@ export component Main inherits Window {
     default-font-family: "Inter";
     background: Theme.page;
     init => { Palette.color-scheme = ColorScheme.dark; }
+    property <string> typed: State.ha-host + "\n" + State.ha-port + "\n" + State.ha-token;
+    changed typed => { if !State.testing { State.test = ""; } }             // it was for what stood there before
     changed full => { TextInputInterface.text-input-focused = false; }     // the field goes with its page
 
     // the open tile on the home screen: 748x576 pixels, the top 179 of them the banner
     if !root.full && root.banner > 0: Rectangle {
         y: 0;
         height: root.banner;
-        Image { x: 16px; y: parent.height - 62px; width: 54px; height: 54px; source: @image-url("../icons/icon.svg"); }
-        Text { x: 84px; y: parent.height - 50px; text: "Sensus HA"; color: Theme.text; font-size: 24px; font-weight: 600; }
+        Image { x: 20px; y: parent.height - 78px; width: 68px; height: 68px; source: @image-url("../icons/icon.svg"); }
+        Text { x: 105px; y: parent.height - 62px; text: "Car to HA"; color: Theme.text; font-size: 30px; font-weight: 600; }
     }
     if !root.full: VerticalLayout {
         y: root.banner;
@@ -68,14 +121,35 @@ export component Main inherits Window {
         Button { text: "Open full screen"; clicked => { root.open-full(); } }
     }
 
-    // full screen: 748x856 pixels. Scrolls, so the settings form fits (and clears the keyboard).
+    // full screen: 748x856 pixels. It fits, but not together with the keyboard or with long messages: then it scrolls.
     if root.full: ScrollView {
+        property <length> keyboard: Keys.open ? Keys.height : 0px;
+        property <length> bottom: Keys.bottom;
+        function settle() {
+            if self.keyboard > 0px && self.bottom + 8px > self.visible-height {
+                self.viewport-y -= self.bottom + 8px - self.visible-height;     // the field just above the keyboard
+                Keys.bottom = self.visible-height - 8px;
+            }
+            self.viewport-y = min(0px, max(self.viewport-y, self.visible-height - self.viewport-height));
+        }
+        // what "Check car" says stands at the end of the page: go there when it is new
+        property <string> check: State.check;
+        property <bool> to-end;
+        function follow() { if self.to-end && !Keys.open { self.viewport-y = min(0px, self.visible-height - self.viewport-height); } }
+        changed check => { self.to-end = State.check != ""; self.follow(); }
+        changed viewport-height => { self.follow(); if !State.checking { self.to-end = false; } }
+        changed keyboard => { self.settle(); }
+        changed bottom => { self.settle(); }
+        y: 0;
+        height: root.height - self.keyboard;
+        mouse-drag-pan-enabled: true;           // a finger comes from the unit as a mouse (src/lib.rs, app_touch)
+        viewport-width: self.visible-width;     // up and down only: a long text wraps, it does not widen the page
         VerticalLayout {
             padding: 12px;
             spacing: 10px;
             alignment: start;
             Card {
-                title: State.live ? "Live from the car" : "Simulated — not in the car";
+                title: State.source;
                 VerticalLayout {
                     spacing: 10px;
                     HorizontalLayout {
@@ -88,16 +162,17 @@ export component Main inherits Window {
                 }
             }
             Card {
-                title: "Home Assistant";
+                title: State.ha-title;
                 VerticalLayout {
                     spacing: 8px;
+                    Text { text: State.link; color: Theme.text; font-size: 13px; wrap: word-wrap; }
                     Field { label: "Server (host or IP)"; text <=> State.ha-host; }
                     HorizontalLayout {
                         spacing: 10px;
                         Field { horizontal-stretch: 1; label: "Port"; text <=> State.ha-port; numbers: true; input-type: InputType.number; }
                         Field { horizontal-stretch: 2; label: "Entity prefix"; text <=> State.ha-prefix; }
                     }
-                    Field { label: "Long-lived access token"; text <=> State.ha-token; input-type: InputType.password; }
+                    Secret { label: "Long-lived access token"; text <=> State.ha-token; }
                     HorizontalLayout {
                         spacing: 10px;
                         alignment: space-between;
@@ -106,12 +181,27 @@ export component Main inherits Window {
                             Switch { checked <=> State.ha-enabled; }
                             Text { text: "Publish to Home Assistant"; color: Theme.text; vertical-alignment: center; }
                         }
-                        Button { text: "Save"; primary: true; clicked => { State.save-settings(); } }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Button { text: "Test"; enabled: !State.testing; clicked => { State.test-settings(); } }
+                            Button { text: "Save"; primary: true; clicked => { State.save-settings(); } }
+                        }
                     }
-                    Text { text: State.link; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
+                    if State.test != "": Text { text: State.test; color: Theme.text; font-size: 14px; wrap: word-wrap; }
                 }
             }
-            Text { text: "Sensus HA " + root.version + " — reports vehicle telemetry to Home Assistant."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+            Card {
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text { horizontal-stretch: 1; text: "Which data does the car give? Parked only. It reads, and changes nothing"; color: Theme.text; font-size: 13px; wrap: word-wrap; vertical-alignment: center; }
+                        Button { text: "Check car"; enabled: !State.checking; clicked => { State.check-car(); } }
+                    }
+                    if State.check != "": Text { text: State.check != "" ? State.check : State.signs; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                }
+            }
+            Text { text: "Car to HA " + root.version + " — reports vehicle telemetry to Home Assistant."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
         }
     }
     if root.full && Keys.open: Keyboard { y: root.height - self.height; width: 100%; }

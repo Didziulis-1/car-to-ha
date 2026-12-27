@@ -1,19 +1,19 @@
 {
   "format": 1,
-  "name": "Sensus HA",
+  "name": "Car to HA",
   "apps": [
     {
-      "id": "0x000000C0",
-      "name": "Sensus HA",
-      "version": "0.1.0-beta",
-      "versionCode": 1,
-      "summary": "Beta. Reports vehicle telemetry to Home Assistant.",
+      "id": "0x000000E7",
+      "name": "Car to HA",
+      "version": "0.7.0-beta",
+      "versionCode": 6,
+      "summary": "Beta. Sends position, speed and heading to Home Assistant. Made from Sensus HA by elliotnash.",
       "author": "elliotnash",
-      "url": "packages/0x000000C0-0.1.0-beta.zip",
-      "size": 996652,
-      "sha256": "29b28b6e61fcea709fdabe174e0317116fb2c552f5a0f510fc0464785bae4578",
+      "url": "packages/0x000000E7-0.7.0-beta.zip",
+      "size": 1045521,
+      "sha256": "17407eff9e930641fa3788a398fc2c5fa50e815914213c2c12b3988c17dd2d23",
       "ihu": [
-        "3.2"
+        "3.0"
       ]
     }
   ]

@@ -6,6 +6,7 @@ use core::{cell::{Cell, RefCell, UnsafeCell}, ffi::c_void, sync::atomic::{Atomic
 extern "C" {
     fn host_write(name: *const u16, bytes: *const u8, n: u32) -> i32;
     fn host_read(name: *const u16, bytes: *mut u8, n: u32) -> i32;
+    fn host_stick_read(name: *const u16, bytes: *mut u8, n: u32) -> i32;
     #[link_name = "ihu_x_GetTickCount"] fn GetTickCount() -> u32;
     fn host_thread(work: unsafe extern "C" fn(*mut c_void) -> u32, arg: *mut c_void) -> i32;
 }
@@ -95,7 +96,22 @@ pub fn read(name: &str) -> Option<Vec<u8>> {
     (n == 0 || unsafe { host_read(name.as_ptr(), b.as_mut_ptr(), n as u32) } == n).then_some(b)
 }
 
-fn checksum(parts: [&[u8]; 2]) -> u32 { // CRC-32
+/// A small file from the top of a USB stick: at most 16 kB, or it is not what was meant.
+pub fn read_stick(name: &str) -> Option<Vec<u8>> {
+    let name = path(name);
+    let mut b = vec![0; 16 << 10];
+    let n = unsafe { host_stick_read(name.as_ptr(), b.as_mut_ptr(), b.len() as u32) };
+    if n < 0 || n as usize > b.len() { return None }
+    b.truncate(n as usize);
+    Some(b)
+}
+
+/// A small plain file of the data folder, at once. It may be lost if the power goes meanwhile.
+pub fn write(name: &str, bytes: &[u8]) -> bool {
+    unsafe { host_write(path(name).as_ptr(), bytes.as_ptr(), bytes.len() as u32) == 1 }
+}
+
+pub fn checksum(parts: [&[u8]; 2]) -> u32 { // CRC-32
     !parts.iter().flat_map(|p| p.iter()).fold(!0, |c, b| (0..8).fold(c ^ *b as u32, |c, _| c >> 1 ^ (0xEDB8_8320 & (c & 1).wrapping_neg())))
 }
 

@@ -41,7 +41,75 @@ impl Config {
 
     /// The settings to publish with: present only when enabled and complete.
     pub fn active() -> Option<Config> {
-        Self::stored().filter(|c| c.enabled && !c.host.is_empty() && !c.token.is_empty())
+        let mut c = Self::stored().filter(|c| c.enabled && !c.host.is_empty() && !c.token.is_empty())?;
+        let port = c.port; // a record of an older version may have any text there
+        c.set_address(Some(port)).ok()?;
+        Some(c)
+    }
+
+    /// The settings from the text file on a USB stick, or what is wrong with it. Lines of "name = value", in any order;
+    /// "#" starts a remark. Server and token must both be there: a file with a server alone would make the app send the
+    /// token it has to whatever server a stranger's stick names.
+    pub fn from_text(raw: &[u8]) -> Result<Config, &'static str> {
+        let text = match raw {
+            [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+            [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+            _ => String::from_utf8_lossy(raw).into_owned(),
+        };
+        let mut c = Config { host: String::new(), port: 8123, token: String::new(), prefix: "volvo".into(), enabled: true };
+        let mut port = "";
+        for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
+            let Some(at) = line.find(['=', ':']) else { continue };
+            let value = line[at + 1..].trim().trim_matches(['"', '\'']).trim();
+            if value.is_empty() { continue }
+            match line[..at].trim().to_ascii_lowercase().as_str() {
+                "server" | "host" | "address" => c.host = value.into(),
+                "port" => port = value,
+                "token" => c.token = value.into(),
+                "prefix" => c.prefix = value.into(),
+                "publish" => c.enabled = !matches!(value.to_ascii_lowercase().as_str(), "no" | "off" | "0" | "false"),
+                _ => {}
+            }
+        }
+        if c.host.is_empty() { return Err("no server in it") }
+        let given = match port { "" => None, p => Some(p.parse().ok().filter(|p| *p != 0).ok_or("the port is not a number")?) };
+        c.set_address(given)?;
+        if c.token.is_empty() { return Err("no token in it") }
+        if !c.token.bytes().all(|b| b.is_ascii_graphic()) { return Err("the token has a space or a strange character in it") }
+        if !c.prefix.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') { return Err("the prefix may have a-z, 0-9 and _ only") }
+        Ok(c)
+    }
+
+    /// Brings the address into the form that is kept: "https://name" or, for http at home, the name alone. It may be given as
+    /// it stands in a browser. What is not said is taken from where the server is: at home http and 8123, else https and 443.
+    pub fn set_address(&mut self, port: Option<u16>) -> Result<(), &'static str> {
+        let text = self.host.trim().to_ascii_lowercase();
+        let (scheme, rest) = match text.split_once("://") { Some((s, r)) => (s, r), None => ("", text.as_str()) };
+        let rest = rest.split('/').next().unwrap_or("");
+        let (host, in_text) = match rest.split_once(':') {
+            Some((h, p)) => (h, Some(p.parse().ok().filter(|p| *p != 0).ok_or("the port is not a number")?)),
+            None => (rest, None),
+        };
+        if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') { return Err("the server is not an address") }
+        let home = match crate::sys::net::parse_ipv4(host) {
+            Some([a, b, ..]) => a == 10 || a == 127 || (a, b) == (192, 168) || (a == 172 && b & 0xF0 == 16),
+            None => !host.contains('.') || [".local", ".lan", ".home", ".internal", ".home.arpa"].iter().any(|e| host.ends_with(e)),
+        };
+        let tls = match scheme {
+            "https" => true,
+            "http" if home => false,
+            "http" => return Err("over the internet only https"), // the token would be there for all to read
+            "" => !home,
+            _ => return Err("the server is not an address"),
+        };
+        self.port = port.or(in_text).unwrap_or(if tls { 443 } else { 8123 });
+        self.host = if tls { format!("https://{host}") } else { host.to_string() };
+        Ok(())
+    }
+
+    /// The name alone, and whether the connection is encrypted.
+    pub fn server(&self) -> (&str, bool) {
+        match self.host.strip_prefix("https://") { Some(h) => (h, true), None => (&self.host, false) }
     }
 
     pub fn to_record(&self) -> Vec<u8> {
@@ -53,52 +121,63 @@ impl Config {
     }
 }
 
-/// Publish one snapshot. Returns the first error, so the caller can show the link state.
+/// Publish one snapshot, only what the car told. Returns the first error, so the caller can show the link state.
 pub fn publish(cfg: &Config, t: &Telemetry) -> Result<(), http::Error> {
-    if t.has_fix {
-        // any entity with latitude/longitude attributes shows on the HA map; source_type gps marks
-        // it a tracker. Simulated fixes report "not_home" so they are obvious.
+    let (host, tls) = cfg.server();
+    let c = &mut http::Client::new(host, cfg.port, tls, 8000);
+    if let Some((lat, lon)) = t.position {
+        // Any entity with latitude/longitude attributes shows on the HA map; source_type gps marks it a tracker.
+        // The state cannot say more than "not_home": the app does not know where home is, and "home" at all times could
+        // open a door. For arriving, use a zone trigger in Home Assistant: it goes by the coordinates.
         let body = format!(
-            "{{\"state\":\"{}\",\"attributes\":{{\"source_type\":\"gps\",\"latitude\":{:.6},\"longitude\":{:.6},\"gps_accuracy\":15,\"friendly_name\":\"Volvo\"}}}}",
-            if t.live { "home" } else { "not_home" },
-            t.lat,
-            t.lon,
+            "{{\"state\":\"not_home\",\"attributes\":{{\"source_type\":\"gps\",\"latitude\":{lat:.6},\"longitude\":{lon:.6},\"gps_accuracy\":15,\"friendly_name\":\"Volvo\"}}}}"
         );
-        post(cfg, &format!("device_tracker.{}_gps", cfg.prefix), &body)?;
+        post(c, cfg, &format!("device_tracker.{}_gps", cfg.prefix), &body)?;
     }
-    post(
-        cfg,
-        &format!("sensor.{}_speed", cfg.prefix),
-        &format!(
-            "{{\"state\":{:.0},\"attributes\":{{\"unit_of_measurement\":\"km/h\",\"icon\":\"mdi:speedometer\",\"friendly_name\":\"Speed\"}}}}",
-            t.speed_kmh
-        ),
-    )?;
-    post(
-        cfg,
-        &format!("sensor.{}_heading", cfg.prefix),
-        &format!(
-            "{{\"state\":{:.0},\"attributes\":{{\"unit_of_measurement\":\"\\u00b0\",\"icon\":\"mdi:compass\",\"friendly_name\":\"Heading\"}}}}",
-            t.heading_deg
-        ),
-    )?;
-    post(
-        cfg,
-        &format!("sensor.{}_gear", cfg.prefix),
-        &format!(
-            "{{\"state\":\"{}\",\"attributes\":{{\"icon\":\"mdi:car-shift-pattern\",\"friendly_name\":\"Gear\"}}}}",
-            t.gear.label()
-        ),
-    )?;
+    // from the position, see src/motion.rs
+    if let Some(v) = t.speed_kmh {
+        sensor(c, cfg, "speed", &format!("{v:.0}"), "\"unit_of_measurement\":\"km/h\",\"icon\":\"mdi:speedometer\",\"friendly_name\":\"Speed\"")?;
+    }
+    if let Some(v) = t.heading_deg {
+        sensor(c, cfg, "heading", &format!("{v:.0}"), "\"unit_of_measurement\":\"\\u00b0\",\"icon\":\"mdi:compass\",\"friendly_name\":\"Heading\"")?;
+    }
+    // only in the demo as yet: where the car keeps the gear is not known (src/telemetry.rs)
+    if let Some(g) = t.gear {
+        sensor(c, cfg, "gear", &format!("\"{}\"", g.label()), "\"icon\":\"mdi:car-shift-pattern\",\"friendly_name\":\"Gear\"")?;
+    }
     Ok(())
 }
 
-fn post(cfg: &Config, entity: &str, json: &str) -> Result<(), http::Error> {
-    let path = format!("/api/states/{entity}");
-    let r = http::post_json(&cfg.host, cfg.port, &path, &cfg.token, json.as_bytes(), 8000)?;
-    if r.ok() {
-        Ok(())
-    } else {
-        Err(http::Error::BadResponse)
+/// `state` and `attributes` are JSON.
+fn sensor(c: &mut http::Client, cfg: &Config, name: &str, state: &str, attributes: &str) -> Result<(), http::Error> {
+    post(c, cfg, &format!("sensor.{}_{name}", cfg.prefix), &format!("{{\"state\":{state},\"attributes\":{{{attributes}}}}}"))
+}
+
+fn post(c: &mut http::Client, cfg: &Config, entity: &str, json: &str) -> Result<(), http::Error> {
+    match c.post_json(&format!("/api/states/{entity}"), &cfg.token, json.as_bytes())? {
+        200..=299 => Ok(()),
+        n => Err(http::Error::Status(n)),
+    }
+}
+
+pub enum Check { Good, NotHomeAssistant, WrongToken, NotAdmin, Failed(http::Error) }
+
+/// Whether publishing would work, without changing anything in Home Assistant: `/api/` answers to every good token, and
+/// `/api/template`, as the states that `publish` sends, to an administrator's only.
+pub fn check(cfg: &Config) -> Check {
+    let (host, tls) = cfg.server();
+    let c = &mut http::Client::new(host, cfg.port, tls, 8000);
+    match c.get("/api/", &cfg.token) {
+        Ok((200..=299, b)) if http::find(&b, b"API running").is_some() => {}
+        Ok((200..=399 | 404 | 405, _)) => return Check::NotHomeAssistant,
+        Ok((401, _)) => return Check::WrongToken,
+        Ok((n, _)) => return Check::Failed(http::Error::Status(n)),
+        Err(e) => return Check::Failed(e),
+    }
+    match c.post_json("/api/template", &cfg.token, b"{\"template\":\"ok\"}") {
+        Ok(200..=299) => Check::Good,
+        Ok(401) => Check::NotAdmin,
+        Ok(n) => Check::Failed(http::Error::Status(n)),
+        Err(e) => Check::Failed(e),
     }
 }

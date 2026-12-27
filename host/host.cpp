@@ -10,43 +10,55 @@
 void operator delete(void *) noexcept {}                 /* Qt objects here live as long as the process */
 void operator delete(void *, unsigned int) noexcept {}
 
-static wchar_t g_dir[260], g_base[260];                  /* "\HDD3\Qt\0x000000C0\app\" and the folder above it */
+static wchar_t g_dir[260], g_base[260];                  /* "\HDD3\Qt\0x000000E7\app\" and the folder above it */
 static QString text(const wchar_t *s) { return QString::fromWCharArray((const ushort_t *)s, (int)ihu_wcslen(s)); }
 
 /* ---- the log ---- */
 
-static void copy_file(const wchar_t *from, const wchar_t *to)
+static bool copy_file(const wchar_t *from, const wchar_t *to)
 {
+  bool good = false;
   static BYTE buf[4096];
   DWORD n = 0, put = 0;
   HANDLE in = CreateFileW(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-  if (in == INVALID_HANDLE_VALUE) return;
+  if (in == INVALID_HANDLE_VALUE) return false;
   HANDLE out = CreateFileW(to, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
   if (out != INVALID_HANDLE_VALUE) {
-    while (ReadFile(in, buf, sizeof buf, &n, 0) && n) WriteFile(out, buf, n, &put, 0);
+    good = true;
+    while (ReadFile(in, buf, sizeof buf, &n, 0) && n) good = WriteFile(out, buf, n, &put, 0) && put == n && good;
     CloseHandle(out);
   }
   CloseHandle(in);
+  return good;
 }
 
 /* A USB stick is a folder \UH<number>; there is no other way to see a log in a car. The run before this one goes there
  * too: if it crashed, its last lines say why. */
-static void copy_log()
+static int copy_log()                                    /* on how many sticks the result of "Check car" is */
 {
+  int checks = 0;
   WIN32_FIND_DATAW fd;
   wchar_t from[320], to[320];
   HANDLE h = FindFirstFileW(L"\\UH*", &fd);
-  if (h == INVALID_HANDLE_VALUE) return;
+  if (h == INVALID_HANDLE_VALUE) return 0;
   do {
     wsprintfW(from, L"%sdata\\view.log", g_base);
-    wsprintfW(to, L"\\%s\\SensusHa.log", fd.cFileName);
+    wsprintfW(to, L"\\%s\\CarToHa.log", fd.cFileName);
     copy_file(from, to);
     wsprintfW(from, L"%sdata\\before.log", g_base);
-    wsprintfW(to, L"\\%s\\SensusHa-before.log", fd.cFileName);
+    wsprintfW(to, L"\\%s\\CarToHa-before.log", fd.cFileName);
     copy_file(from, to);
+    wsprintfW(from, L"%sdata\\car-names.txt", g_base);
+    wsprintfW(to, L"\\%s\\CarToHa-names.txt", fd.cFileName);
+    copy_file(from, to);
+    wsprintfW(from, L"%sdata\\car-check.txt", g_base);
+    wsprintfW(to, L"\\%s\\CarToHa-check.txt", fd.cFileName);
+    checks += copy_file(from, to);
   } while (FindNextFileW(h, &fd));
   FindClose(h);
+  return checks;
 }
+extern "C" int host_copy_logs(void) { return copy_log(); }
 
 /* ---- IVIExtension.dll, the app's side of the HMI. Loaded while running: where it is missing, the log says so. ---- */
 
@@ -91,7 +103,7 @@ static void describe(bool collapsed)
   wchar_t icon[300];
   void *s[3];
   wsprintfW(icon, L"%stile.png", g_dir);
-  new (&s[0]) QString(text(collapsed ? L"Sensus HA" : L""));
+  new (&s[0]) QString(text(collapsed ? L"Car to HA" : L""));
   new (&s[1]) QString(text(L""));
   new (&s[2]) QString(text(collapsed ? icon : L""));
   ivi.describe(sysui, &s[0], &s[1], &s[2], 0, 0, 0, 0, 0);
@@ -156,7 +168,7 @@ protected:
         if (blank < 500) settle = SETTLE;
       }
     }
-    if (beats % 500 == 50 && beats < 15000) copy_log();  /* every ten seconds for five minutes */
+    if (beats % (beats < 15000 ? 500 : 3000) == 50) copy_log();  /* every ten seconds for five minutes, then every minute */
     app_poll();
     if (!shown) return;
     /* The next picture is made only when Qt has shown the last one. Else an app that needs longer than a beat for a
@@ -274,14 +286,30 @@ extern "C" int host_write(const wchar_t *name, const void *bytes, unsigned n)
   CloseHandle(f);
   return ok;
 }
-extern "C" int host_read(const wchar_t *name, void *bytes, unsigned n)
+static int read_file(HANDLE f, void *bytes, unsigned n)
 {
   DWORD got = 0;
-  HANDLE f = data_file(name, GENERIC_READ, OPEN_EXISTING);
   if (f == INVALID_HANDLE_VALUE) return -1;
   int size = (int)GetFileSize(f, 0);
   if (n && !ReadFile(f, bytes, n, &got, 0)) size = -1;
   CloseHandle(f);
+  return size;
+}
+extern "C" int host_read(const wchar_t *name, void *bytes, unsigned n) { return read_file(data_file(name, GENERIC_READ, OPEN_EXISTING), bytes, n); }
+
+/* The first stick that has it. */
+extern "C" int host_stick_read(const wchar_t *name, void *bytes, unsigned n)
+{
+  WIN32_FIND_DATAW fd;
+  wchar_t path[320];
+  int size = -1;
+  HANDLE h = FindFirstFileW(L"\\UH*", &fd);
+  if (h == INVALID_HANDLE_VALUE) return -1;
+  do {
+    wsprintfW(path, L"\\%s\\%s", fd.cFileName, name);
+    size = read_file(CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0), bytes, n);
+  } while (size < 0 && FindNextFileW(h, &fd));
+  FindClose(h);
   return size;
 }
 
@@ -311,7 +339,7 @@ static void read_arguments()
   int o = 0;
   bool quoted = false;
   g_argv[g_argc++] = buf;
-  const char *name = "sensusha.exe";
+  const char *name = "cartoha.exe";
   while ((buf[o++] = *name++)) {}
   for (const wchar_t *c = ihu_cmdline; c && *c && g_argc < 17 && o < 1190;) {
     if (*c == ' ' || *c == '\t') { c++; continue; }
@@ -340,7 +368,7 @@ extern "C" int ihu_main(void)
   copy_file(path, before);
   DeleteFileW(path);
   ihu_log_to_file(path);
-  ihu_log(L"[host] Sensus HA in %s, arguments: %s", g_dir, ihu_cmdline ? ihu_cmdline : L"");
+  ihu_log(L"[host] Car to HA in %s, arguments: %s", g_dir, ihu_cmdline ? ihu_cmdline : L"");
   read_arguments();
 
   qInstallMessageHandler(on_qt_message);
@@ -366,5 +394,7 @@ extern "C" int ihu_main(void)
   else ihu_log(L"[host] main.qml did not load");
   shell->begin();
   ihu_log(L"[host] running");
-  return QGuiApplication::exec();
+  int rc = QGuiApplication::exec();
+  host_permit_release();
+  return rc;
 }

@@ -497,6 +497,7 @@ class Sim:
                      (glfw.CONTEXT_VERSION_MAJOR, 2), (glfw.CONTEXT_VERSION_MINOR, 0), (glfw.RESIZABLE, False),
                      (glfw.ALPHA_BITS, 0), (glfw.SCALE_FRAMEBUFFER, False)):
             glfw.window_hint(k, v)
+        if self.o.exit_after: glfw.window_hint(glfw.VISIBLE, False)   # a test does not come up over other windows
         self.win = glfw.create_window(W, H, f'IHU simulator - {Path(self.o.exe).name}', None, None)
         if not self.win: raise SimError(f'no GLES2 window: {glfw.get_error()}')
         def button(win, b, action, mods):

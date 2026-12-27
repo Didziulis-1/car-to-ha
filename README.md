@@ -1,11 +1,13 @@
-# Sensus HA
+# Car to HA
 
 Reports vehicle telemetry — GPS position, speed, heading and gear — from a Volvo SPA **Sensus IHU**
 to [Home Assistant](https://www.home-assistant.io), over its REST API.
 
-An app for the Volvo Sensus centre display (IHU 3.2), written in Rust with [Slint](https://slint.dev)
-and running natively on the unit. **It has run in a PC simulator only — not yet in a car** (see
-[Status](#status)).
+**For the IHU 3.0.** Made from [elliotnash's Sensus HA](https://github.com/elliotnash/sensus-homeassistant), which is for the
+3.2. It is an app of its own (`0x000000E7`): both can be installed. Written in Rust with
+[Slint](https://slint.dev), running natively on the unit. **A beta: it has run in one car, once.** Position and the way to Home
+Assistant worked there; the gear is not found yet.
+[What was changed](docs/ihu-3.0.md).
 
 ![the app's tile on the home screen](docs/screenshot-tile.png)
 
@@ -15,26 +17,37 @@ and running natively on the unit. **It has run in a PC simulator only — not ye
   in [docs/victoria-telemetry.md](docs/victoria-telemetry.md): synchronous CarSignal data (gear, speed)
   and the GNSS callback (position, heading).
 - Publishes to Home Assistant with a long-lived access token: GPS as a `device_tracker` (so it shows on
-  the map), and speed, heading and gear as sensors — `device_tracker.volvo_gps`, `sensor.volvo_speed`,
-  `sensor.volvo_heading`, `sensor.volvo_gear` (the `volvo` prefix is configurable).
-- Works off-car too: with no Victoria interface present it drives a built-in **simulated** source, so the
-  UI and the publish path run and test on a PC.
+  the map), and speed and heading, worked out from the position, as sensors — `device_tracker.volvo_gps`,
+  `sensor.volvo_speed`, `sensor.volvo_heading` (the `volvo` prefix is configurable). The gear is not sent yet.
+- **Check car**, a button: asks the car's other computers, over the unit's own network and reading only, which data they give, and
+  writes it to the USB stick. Whether a car answers is [not known yet](docs/ihu-3.0.md#check-car).
+- Sends only what the car tells. Without the car's interface it shows and sends nothing. A make-believe drive for the PC
+  runs only if the data folder has a file `demo.txt`.
 
 ## Set up
 
 1. In Home Assistant, create a **long-lived access token** (your profile → Security).
 2. Open the tile, go full screen, and under **Home Assistant** enter the server host or IP, the port
    (8123 by default), the token, and an entity prefix. Turn on **Publish** and press **Save**.
+   Or, without typing: fill in [CarToHa.txt](CarToHa.txt), put it at the top of a USB stick and open the app with it.
 3. The entities appear in Home Assistant within a few seconds; the status line shows when it last
    published.
 
-The app reports only while its tile is open (it has no background service yet — see Status).
+The app has to be opened once after the unit starts (it has no background service). Whether it goes on while another app
+is on the screen is not known.
+
+Over the internet the connection is `https`, and the server's certificate is checked; plain `http` works in a home network
+only. Home Assistant lets only an administrator set states over its REST API, so the token has to be that of an
+administrator, and opens all of Home Assistant: make one for the car alone, so that it can be deleted alone, and delete
+`CarToHa.txt` from the stick.
 
 ## Install
 
-It is an addable Homebrew / SPAppstore repository: point the Store's *add repository* at this repo's raw
-base URL, then install **Sensus HA**. The index is [spappstore.json](spappstore.json) and the package is
-under [packages/](packages). Or side-load `make dist`'s `dist/sensus-ha-<ver>.zip`.
+`make usb` writes a `.vbf` for a USB stick: in Homebrew, *Repositories*, *Install from USB*. Put it into a folder on the stick,
+so that the car's own software download does not offer it.
+
+`make dist && ./repo.py` writes `spappstore.json` and `packages/`, which together are a Homebrew repository. Its ID is
+`0x000000E7`, not the original's `0x000000C0`.
 
 ## Build
 
@@ -55,7 +68,7 @@ without a car or a server.
 
 - `src/` — the Rust app: `telemetry.rs` (the typed snapshot + simulator source), `sys/net.rs` (a no_std
   TCP client bound to the unit's winsock, `WS2.dll`), `http.rs` (a no_std HTTP/1.1 client), `ha.rs` (the
-  Home Assistant client), `lib.rs` (the Slint side), `unit.rs` (threads and saved files).
+  Home Assistant client), `gateway.rs` ("Check car"), `lib.rs` (the Slint side), `unit.rs` (threads and saved files).
 - `host/` — the thin C++ that Rust runs on: the Slint/Qt host and `victoria.{h,cpp}`, the only part that
   must be C++ (it drives `QtVictoriaIF`'s C++ classes and GNSS callback). Everything else is Rust.
 - `ui/` — the Slint screens. `sdk/` — the vendored OpenIHU SDK. `sim/`, `tests/` — the PC simulator.
@@ -63,11 +76,7 @@ without a car or a server.
 
 ## Status
 
-Reverse-engineering of the Victoria API is solid on the struct **offsets** and the call sequence, but the
-field **semantics** (which signal is the gear, the lat/lon scale) are marked *provisional* and need one
-on-car capture to confirm; every reading keeps its raw bytes for that. Whether a third-party app may read
-Victoria at all, and reach a LAN host, is unproven off the car. See the notes in
-[docs/victoria-telemetry.md](docs/victoria-telemetry.md).
+A beta. What was seen in a car, and what is still open: [docs/ihu-3.0.md](docs/ihu-3.0.md).
 
 ## Licence
 

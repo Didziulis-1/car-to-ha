@@ -15,6 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
 use core::ptr;
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 mod ffi {
     extern "C" {
@@ -115,7 +116,7 @@ fn startup() -> bool {
     ok
 }
 
-fn parse_ipv4(host: &str) -> Option<[u8; 4]> {
+pub(crate) fn parse_ipv4(host: &str) -> Option<[u8; 4]> {
     let mut out = [0u8; 4];
     let mut parts = host.split('.');
     for b in out.iter_mut() {
@@ -135,10 +136,17 @@ fn cstr(s: &str) -> Vec<u8> {
     v
 }
 
-/// Resolve a host to one IPv4 address (network byte order). An IP literal skips DNS.
-fn resolve(host: &str) -> Result<[u8; 4], NetError> {
+/// The addresses of the host that was connected to last, for host/permit.cpp. A name can have several (Cloudflare gives two).
+pub const MOST: usize = 4;
+static ADDRESSES: [AtomicU32; MOST] = [const { AtomicU32::new(0) }; MOST];
+pub fn addresses() -> [u32; MOST] {
+    core::array::from_fn(|i| ADDRESSES[i].load(Relaxed)) // first byte highest; 0 none
+}
+
+/// Resolve a host to its IPv4 addresses (network byte order). An IP literal skips DNS.
+fn resolve(host: &str) -> Result<Vec<[u8; 4]>, NetError> {
     if let Some(ip) = parse_ipv4(host) {
-        return Ok(ip);
+        return Ok(vec![ip]);
     }
     let name = cstr(host);
     let he = unsafe { ffi::gethostbyname(name.as_ptr()) };
@@ -149,13 +157,17 @@ fn resolve(host: &str) -> Result<[u8; 4], NetError> {
     if he.h_length != 4 || he.h_addr_list.is_null() {
         return Err(NetError::NoAddress);
     }
-    let first = unsafe { *he.h_addr_list };
-    if first.is_null() {
-        return Err(NetError::NoAddress);
+    let mut ips = Vec::new();
+    while ips.len() < MOST {
+        let at = unsafe { *he.h_addr_list.add(ips.len()) };
+        if at.is_null() {
+            break;
+        }
+        let mut ip = [0u8; 4];
+        unsafe { ptr::copy_nonoverlapping(at, ip.as_mut_ptr(), 4) }; // already network order
+        ips.push(ip);
     }
-    let mut ip = [0u8; 4];
-    unsafe { ptr::copy_nonoverlapping(first, ip.as_mut_ptr(), 4) }; // already network order
-    Ok(ip)
+    if ips.is_empty() { Err(NetError::NoAddress) } else { Ok(ips) }
 }
 
 /// A connected TCP socket. Non-blocking; closes itself when dropped.
@@ -207,7 +219,30 @@ pub fn connect(host: &str, port: u16, timeout_ms: u32) -> Result<Tcp, NetError> 
     if !startup() {
         return Err(NetError::Startup);
     }
-    let ip = resolve(host)?;
+    let ips = resolve(host)?;
+    for (i, a) in ADDRESSES.iter().enumerate() {
+        a.store(ips.get(i).map_or(0, |ip| u32::from_be_bytes(*ip)), Relaxed);
+    }
+    let mut failed = NetError::NoAddress;
+    for ip in ips {
+        match connect_to(ip, port, timeout_ms) {
+            Ok(tcp) => return Ok(tcp),
+            // the firewall may let only some of them through: its refusal is the one to tell about
+            Err(e) => if failed != NetError::Connect(10013) { failed = e },
+        }
+    }
+    Err(failed)
+}
+
+/// To this address, first byte first, and past the list of `addresses`, which is Home Assistant's.
+pub fn connect_ip(ip: [u8; 4], port: u16, timeout_ms: u32) -> Result<Tcp, NetError> {
+    if !startup() {
+        return Err(NetError::Startup);
+    }
+    connect_to(ip, port, timeout_ms)
+}
+
+fn connect_to(ip: [u8; 4], port: u16, timeout_ms: u32) -> Result<Tcp, NetError> {
     let s = unsafe { ffi::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) };
     if s == INVALID_SOCKET {
         return Err(NetError::Socket(last_error()));
@@ -231,7 +266,10 @@ pub fn connect(host: &str, port: u16, timeout_ms: u32) -> Result<Tcp, NetError> 
         if e != WSAEWOULDBLOCK {
             return Err(NetError::Connect(e));
         }
-        wait(s, true, timeout_ms)?;
+        let waited = wait(s, true, timeout_ms);
+        if waited == Err(NetError::Timeout) {
+            return Err(NetError::Timeout);
+        }
         // non-blocking connect reports its real result through SO_ERROR
         let mut so: i32 = 0;
         let mut n = size_of::<i32>() as i32;
@@ -239,8 +277,9 @@ pub fn connect(host: &str, port: u16, timeout_ms: u32) -> Result<Tcp, NetError> 
             ffi::getsockopt(s, SOL_SOCKET, SO_ERROR, (&mut so as *mut i32).cast::<u8>(), &mut n)
         };
         if so != 0 {
-            return Err(NetError::Connect(so));
+            return Err(NetError::Connect(so)); // also when only the error set fired: select itself knows no reason
         }
+        waited?;
     }
     Ok(tcp)
 }

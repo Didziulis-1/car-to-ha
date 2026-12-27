@@ -5,41 +5,38 @@
 //! Decoding lives here, in Rust, not in the C++ glue. The glue only copies raw bytes out of the
 //! IHU's shared memory / GNSS callback; this module turns them into typed values.
 //!
-//! IMPORTANT: the struct field *offsets* are reverse-engineered and solid (see
-//! docs/victoria-telemetry.md), but which field is gear vs speed, and the lat/lon scale, are
-//! **provisional** - marked `PROVISIONAL` below. Every reading keeps its raw bytes
-//! (`raw_car`, `raw_gnss`) so the values can be confirmed on-car by logging and watching them
-//! move; pinning a field is then a one-line change here, with no re-RE needed.
+//! Seen in one car with an IHU 3.0 (docs/ihu-3.0.md): the position comes, and with it a date and time in UTC. Which bytes
+//! are the gear and the car's own speed is not known, so `watch` logs every change of them, next to the speed and heading
+//! that src/motion.rs works out from the position.
 //!
-//! Off the unit (PC simulator, where QtVictoriaIF is absent) the data comes from a built-in
-//! simulator source so the UI and publish path build, run and test without the car.
+//! There is also a make-believe drive for the PC simulator. It runs only if the data folder has a file
+//! `demo.txt`: a car whose library is missing or different must show nothing, not a drive through Paris.
 
 use alloc::{format, string::String};
-use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
+use core::cell::RefCell;
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 
-use crate::telemetry::ffi::*;
+use crate::{motion::Motion, telemetry::ffi::*};
 
 mod ffi {
     extern "C" {
         pub fn ihu_x_victoria_init() -> i32;
-        pub fn ihu_x_victoria_car_signal(info: *mut u8, ext: *mut u8) -> i32;
+        pub fn ihu_x_victoria_car_signal(info: *mut u8) -> i32;
+        pub fn ihu_x_victoria_car_extra(extra: *mut u8) -> i32;
+        pub fn ihu_x_victoria_satellites() -> i32;
         pub fn ihu_x_victoria_gnss(gnss: *mut u8) -> u32;
         #[link_name = "ihu_x_GetTickCount"]
         pub fn get_tick_count() -> u32;
     }
 }
 
-fn now() -> u32 {
+pub fn now() -> u32 {
     unsafe { get_tick_count() }
 }
 
-// --- PROVISIONAL decode constants (confirm on-car, see docs/victoria-telemetry.md) ---------
-/// GNSS latitude/longitude are int32; automotive GNSS commonly scales degrees by 1e7.
-const PROVISIONAL_LATLON_SCALE: f64 = 1.0e-7;
-/// QVICIF_CarSignal_Info offset 12 (u32, default 4 = invalid) is the gear candidate.
-const CAR_GEAR_OFF: usize = 12;
-/// QVICIF_CarSignal_Info offset 28 (u32) is the vehicle-speed candidate.
-const CAR_SPEED_OFF: usize = 28;
+/// QVICIF_GNSS_Info starts with the longitude, then the latitude, both int32 in thousandths of an arcsecond.
+/// Not from here: nis057489's Smart Home and Fuel read them so, and say that it works in a car with a 3.2.
+const PER_DEGREE: f64 = 3_600_000.0;
 
 /// Selector lever position.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -63,61 +60,48 @@ impl Gear {
             Gear::Drive => "D",
         }
     }
-
-    // PROVISIONAL: the on-wire enum ordering is unconfirmed; 4 is the "invalid" sentinel.
-    fn from_raw(v: u32) -> Gear {
-        match v {
-            0 => Gear::Park,
-            1 => Gear::Reverse,
-            2 => Gear::Neutral,
-            3 => Gear::Drive,
-            _ => Gear::Unknown,
-        }
-    }
 }
 
-/// One reading of everything we can report. Fields are "best known"; `raw_*` keep the source
+/// One reading of everything we can report; None: the car does not tell. `raw_*` keep the source
 /// bytes for on-car confirmation and for the diagnostic log line.
 #[derive(Clone, Default)]
 pub struct Telemetry {
-    pub has_fix: bool,
-    pub lat: f64,
-    pub lon: f64,
-    pub speed_kmh: f32,
-    pub heading_deg: f32,
-    pub gear: Gear,
-    /// true: read from the car's Victoria interface. false: the built-in simulator source.
-    pub live: bool,
+    /// Latitude and longitude in degrees.
+    pub position: Option<(f64, f64)>,
+    pub speed_kmh: Option<f32>,
+    pub heading_deg: Option<f32>,
+    pub gear: Option<Gear>,
     pub raw_car: Option<[u8; 40]>,
     pub raw_gnss: Option<[u8; 24]>,
 }
 
 impl Telemetry {
-    /// A one-line summary for the diagnostic log (and on-car field confirmation).
+    pub fn is_empty(&self) -> bool {
+        self.position.is_none() && self.speed_kmh.is_none() && self.heading_deg.is_none() && self.gear.is_none()
+    }
+
+    /// A one-line summary for the diagnostic log (and on-car field confirmation). Never where the car is:
+    /// the log goes to a USB stick and is meant to be shown to others.
     pub fn summary(&self) -> String {
-        let src = if self.live { "live" } else { "sim" };
-        let fix = if self.has_fix {
-            format!("{:.5},{:.5}", self.lat, self.lon)
-        } else {
-            String::from("no-fix")
-        };
         let mut s = format!(
-            "[tele] {src} gear={} {:.0}km/h hdg={:.0} {fix}",
-            self.gear.label(),
+            "[tele] {:?} gear={} speed={:?} heading={:?} {}",
+            source(),
+            self.gear.map_or("-", Gear::label),
             self.speed_kmh,
             self.heading_deg,
+            if self.position.is_some() { "position" } else { "no position" },
         );
         if let Some(c) = &self.raw_car {
             s.push_str(&format!(" car={}", hex(c)));
         }
         if let Some(g) = &self.raw_gnss {
-            s.push_str(&format!(" gnss={}", hex(g)));
+            s.push_str(&format!(" gnss+8={}", hex(&g[8..])));
         }
         s
     }
 }
 
-fn hex(b: &[u8]) -> String {
+pub fn hex(b: &[u8]) -> String {
     let mut s = String::with_capacity(b.len() * 2);
     for &x in b {
         s.push(char::from_digit((x >> 4) as u32, 16).unwrap());
@@ -126,68 +110,129 @@ fn hex(b: &[u8]) -> String {
     s
 }
 
-fn u32le(b: &[u8]) -> u32 {
-    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
-}
 fn i32le(b: &[u8]) -> i32 {
     i32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
-fn u16le(b: &[u8]) -> u16 {
-    u16::from_le_bytes([b[0], b[1]])
+
+/// Where the readings come from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    /// The car's interface library is missing, or nothing in it answers.
+    Nothing,
+    Car,
+    Demo,
+    /// The app ended twice while it began to read the car, so this time it does not.
+    HeldBack,
 }
-
-// 0 = not yet tried, 1 = live (Victoria present), 2 = simulated.
-static MODE: AtomicU8 = AtomicU8::new(0);
-
-/// Bring up the Victoria interface once. Returns true if the car's live data is available;
-/// false means the simulator source will be used (e.g. in the PC simulator). Safe to call more
-/// than once.
-pub fn init() -> bool {
-    let live = unsafe { ihu_x_victoria_init() } == 1;
-    MODE.store(if live { 1 } else { 2 }, Relaxed);
-    live
-}
-
-/// Latest reading. Uses the car when Victoria came up, otherwise the simulator source.
-pub fn sample() -> Telemetry {
-    match MODE.load(Relaxed) {
-        0 => {
-            // sample() before init(): fall back rather than skip a reading.
-            if init() {
-                sample_live()
-            } else {
-                sample_sim()
-            }
-        }
-        1 => sample_live(),
-        _ => sample_sim(),
+static SOURCE: AtomicU8 = AtomicU8::new(0);
+pub fn source() -> Source {
+    match SOURCE.load(Relaxed) {
+        1 => Source::Car,
+        2 => Source::Demo,
+        3 => Source::HeldBack,
+        _ => Source::Nothing,
     }
+}
+
+// Reading the car was only ever tried against a 3.2's library, and never in a car. If it ends the app, the app must not
+// be lost for good: the file counts the starts at which reading began, and is set back once it has gone well for a while.
+const TRIES: &str = "car-tries.txt";
+const WELL_MS: u32 = 8000;
+static TRYING: AtomicBool = AtomicBool::new(false);
+static BEGAN: AtomicU32 = AtomicU32::new(0);
+
+/// Finds out where the readings come from. Once, at the start.
+pub fn init() -> Source {
+    let n = if crate::unit::read("demo.txt").is_some() {
+        2
+    } else {
+        let tries = crate::unit::read(TRIES).and_then(|b| b.first().copied()).map_or(0, |b| b.wrapping_sub(b'0'));
+        if (2..10).contains(&tries) {
+            crate::unit::write(TRIES, b"1"); // the next start tries once more
+            3
+        } else {
+            crate::unit::write(TRIES, if tries == 1 { b"2" } else { b"1" });
+            let ok = unsafe { ihu_x_victoria_init() } == 1;
+            BEGAN.store(now(), Relaxed);
+            TRYING.store(true, Relaxed);
+            ok as u8
+        }
+    };
+    SOURCE.store(n, Relaxed);
+    source()
+}
+
+/// Call now and then: notes that reading the car has gone well.
+pub fn settle() {
+    if TRYING.load(Relaxed) && now().wrapping_sub(BEGAN.load(Relaxed)) >= WELL_MS {
+        TRYING.store(false, Relaxed);
+        crate::unit::write(TRIES, b"0");
+    }
+}
+
+/// Latest reading. The GUI thread only.
+pub fn sample() -> Telemetry {
+    match source() {
+        Source::Car => sample_live(),
+        Source::Demo => sample_sim(),
+        _ => Telemetry::default(),
+    }
+}
+
+struct Watch { motion: Motion, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
+struct Shared(RefCell<Watch>);
+unsafe impl Sync for Shared {} // the GUI thread only
+static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
+/// About a megabyte of log. It is for finding out what the bytes mean, not for ever.
+const MOST_LINES: u32 = 6000;
+
+fn place(g: &[u8; 24]) -> Option<(f64, f64)> {
+    let (lon, lat) = (i32le(&g[0..4]) as f64 / PER_DEGREE, i32le(&g[4..8]) as f64 / PER_DEGREE);
+    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) && (lat != 0.0 || lon != 0.0)).then_some((lat, lon))
+}
+
+/// Call on every beat, also while the tile is closed: follows the position, and returns a line for the log when a new one has
+/// come or the car's bytes have changed. Never where the car is.
+pub fn watch() -> Option<String> {
+    if source() != Source::Car { return None }
+    let mut w = WATCH.0.borrow_mut();
+    let t = now();
+    if t.wrapping_sub(w.looked) < 100 { return None }
+    w.looked = t;
+    let (mut car, mut extra, mut g) = ([0u8; 40], [0u8; 14], [0u8; 24]);
+    let has_car = unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1;
+    let has_extra = unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1;
+    let seq = unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) };
+    let moved = seq != 0 && seq != w.seq;
+    if moved {
+        w.seq = seq;
+        if let Some((lat, lon)) = place(&g) { w.motion.fix(t, lat, lon) }
+    }
+    let changed = car != w.car || extra != w.extra;
+    if !(moved || changed) || w.lines >= MOST_LINES { return None }
+    w.lines += 1;
+    let mut s = String::from(if changed { "[car] changed" } else { "[car]" });
+    // what this car does not give is not in the log either: zeros would look like a reading
+    if changed && has_car { s.push_str(&format!(" car={}", hex(&car))) }
+    if changed && has_extra { s.push_str(&format!(" extra={}", hex(&extra))) }
+    if moved { s.push_str(&format!(" fix={} sats={} kmh={:.1} deg={:.0}", hex(&g[8..]), unsafe { ihu_x_victoria_satellites() }, w.motion.speed(t).unwrap_or(-1.0), w.motion.heading().unwrap_or(-1.0))) }
+    (w.car, w.extra) = (car, extra);
+    if w.lines == MOST_LINES { s.push_str(" - and no more of these") }
+    Some(s)
 }
 
 fn sample_live() -> Telemetry {
-    let mut t = Telemetry {
-        live: true,
-        ..Default::default()
-    };
-
+    let mut t = Telemetry::default();
     let mut car = [0u8; 40];
-    let mut ext = [0u8; 14];
-    if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr(), ext.as_mut_ptr()) } == 1 {
-        // PROVISIONAL: offsets are RE-confirmed, semantics/scale are not. Raw kept below.
-        t.gear = Gear::from_raw(u32le(&car[CAR_GEAR_OFF..CAR_GEAR_OFF + 4]));
-        t.speed_kmh = u32le(&car[CAR_SPEED_OFF..CAR_SPEED_OFF + 4]) as f32;
-        t.raw_car = Some(car);
-    }
-
+    if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car) }
     let mut g = [0u8; 24];
     if unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } != 0 {
-        // PROVISIONAL: lat@0, lon@4 as int32; scale and the u16 speed/heading fields unconfirmed.
-        t.lat = i32le(&g[0..4]) as f64 * PROVISIONAL_LATLON_SCALE;
-        t.lon = i32le(&g[4..8]) as f64 * PROVISIONAL_LATLON_SCALE;
-        t.heading_deg = (u16le(&g[12..14]) as f32) / 100.0;
-        t.has_fix = t.lat != 0.0 || t.lon != 0.0;
+        t.position = place(&g);
         t.raw_gnss = Some(g);
     }
+    let w = WATCH.0.borrow();
+    t.speed_kmh = w.motion.speed(now());
+    t.heading_deg = w.motion.heading();
     t
 }
 
@@ -219,14 +264,10 @@ fn sample_sim() -> Telemetry {
     let speed = 20.0 + 30.0 * (1.0 - (2.0 * f as f32 - 1.0).abs()); // triangle 20..50
 
     Telemetry {
-        has_fix: true,
-        lat: a.0 + (b.0 - a.0) * f,
-        lon: a.1 + (b.1 - a.1) * f,
-        speed_kmh: speed,
-        heading_deg: heading,
-        gear: Gear::Drive,
-        live: false,
-        raw_car: None,
-        raw_gnss: None,
+        position: Some((a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)),
+        speed_kmh: Some(speed),
+        heading_deg: Some(heading),
+        gear: Some(Gear::Drive),
+        ..Default::default()
     }
 }

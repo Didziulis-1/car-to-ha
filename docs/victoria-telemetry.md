@@ -105,8 +105,8 @@ override is `virtual void onGnss(QVICIF_GNSS_Info gnss, SatInfo* sats, int n)`.
 
 | off | type | note *(confirm on-car)* |
 |---|---|---|
-| 0  | u32 | **latitude** (scaled int) |
-| 4  | u32 | **longitude** (scaled int) |
+| 0  | i32 | **longitude**, thousandths of an arcsecond (see [ihu-3.0.md](ihu-3.0.md)) |
+| 4  | i32 | **latitude**, the same |
 | 8  | u16 | altitude / speed candidate |
 | 10 | u16 | speed / heading candidate |
 | 12 | u16 | heading candidate |
@@ -121,9 +121,9 @@ override is `virtual void onGnss(QVICIF_GNSS_Info gnss, SatInfo* sats, int n)`.
 
 `SatInfo` (satellites-in-view) = 6-byte records: `{u8 used, u8 prn, u16 snr/azimuth, u8 elevation}`.
 
-Lat/lon as the first two u32 is a strong, standard inference; the three u16 and the byte fields
+The three u16 and the byte fields
 (altitude / ground speed / course-over-ground / fix quality / satellite count) need one on-car
-capture to assign and to find the lat/lon scale factor.
+capture to assign.
 
 ## Sensor — heading / gyro
 
@@ -139,7 +139,7 @@ GNSS callback words to Rust, and the app can show/log them. To pin semantics:
 1. Park, open the app, read the CarSignal bytes while moving the shifter P→R→N→D — the field that
    changes is the gear; note the value per position.
 2. Drive slowly — the field that tracks speed is vehicle speed; derive the scale.
-3. For GNSS, compare `w0/w1` against a known lat/lon to get the scale, and watch `w2..w5` vs a phone
+3. For GNSS, watch `w2..w5` vs a phone
    GPS for speed/heading/altitude/fix.
 
 Record findings back into this file and `host/victoria.h`.
@@ -147,5 +147,5 @@ Record findings back into this file and `host/victoria.h`.
 ## Feasibility risk
 
 Whether a third-party Homebrew app may attach to the Victoria shared memory / qexec bus (it may be
-restricted to HMI processes) is **unverified** — provable only on the unit. The simulator path uses a
-Rust fake source so the rest of the app builds and tests regardless.
+restricted to HMI processes) is **unverified** — provable only on the unit. `tests/run.py` uses a
+stand-in, so the rest of the app builds and tests regardless.
