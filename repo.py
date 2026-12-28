@@ -5,6 +5,8 @@
     make dist && ./repo.py
 
 Writes spappstore.json and packages/<id>-<version>.zip (the app folder as it installs on the unit).
+The index points to the same zip at a GitHub release v<version>, because GitHub counts the downloads of a release only: make
+that release, with the zip, before the index is pushed. `./repo.py --here` points to packages/ instead, without a release.
 Point Homebrew's "add repository" at this folder's raw base URL. Re-run after a version bump."""
 import hashlib
 import json
@@ -13,6 +15,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+RELEASES = 'https://github.com/Didziulis-1/car-to-ha/releases/download'
 
 
 def conf(key, default=None):
@@ -47,7 +50,7 @@ index = {
         'versionCode': int(conf('Version')),
         'summary': conf('Summary'),
         'author': conf('Author'),
-        'url': f'packages/{dst.name}',
+        'url': f'packages/{dst.name}' if '--here' in sys.argv else f'{RELEASES}/v{ver}/{dst.name}',
         'size': len(data),
         'sha256': hashlib.sha256(data).hexdigest(),
         'ihu': conf('IHU').split(),

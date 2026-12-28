@@ -11,18 +11,23 @@ export global Theme {
     out property <brush> track: Palette.color-scheme == ColorScheme.light ? #dedce0 : #4a494a;
 }
 
+// a line of the list of car data, and two of the raw ones side by side
+export struct Row { name: string, value: string }
+export struct Pair { left: Row, right: Row }
+
 // The app's shared state. Whatever stands under an `if` is made anew each time, so it cannot live there.
 export global State {
     // live telemetry, pushed from src/lib.rs
     in property <string> source;            // where the readings come from
     in property <string> range: "—";        // km
-    in property <string> trip: "—";         // km
-    in property <string> trip-time: "—";    // min
-    in property <string> door: "—";         // the driver's
     in property <string> speed: "—";        // km/h, already formatted
     in property <string> heading: "—";      // e.g. "135° SE"
-    in property <string> coords: "no fix";
     in property <string> link: "not set up";// publish status line
+
+    in-out property <bool> ha-open;         // the two parts of the full screen: closed until they are tapped
+    in-out property <bool> car-open;
+    in property <[Row]> known;              // all car data, src/car_list.rs. Only kept up while car-open
+    in property <[Pair]> raw;
 
     in property <string> ha-title: "Home Assistant";
     // Home Assistant settings, two-way with the fields; saved by save-settings()
@@ -34,18 +39,44 @@ export global State {
     in-out property <string> test;          // how the last test went, or that it was saved
     in-out property <bool> testing;
     callback test-settings();               // src/lib.rs: tries what is typed in
-    in property <string> signs: "°…–";      // only letters that stand in these files are built in; src/lib.rs uses these too
+    in property <string> signs: "°…–—";      // only letters that stand in these files are built in; src/lib.rs uses these too
     callback save-settings();               // src/lib.rs: persist the ha record
 }
 
-export component Card inherits Rectangle {
+// A part of the page that a tap on its head opens and closes. What is in it is to stand under `if root.open`.
+export component Section inherits Rectangle {
     in property <string> title;
+    in property <string> note;              // seen while it is closed, too
+    in-out property <bool> open;
     background: Theme.card;
     border-radius: 14px;
     VerticalLayout {
         padding: 12px;
-        spacing: 8px;
-        if root.title != "": Text { text: root.title; color: Theme.dim; font-size: 13px; font-weight: 500; wrap: word-wrap; }
+        padding-top: 0px;
+        padding-bottom: root.open ? 12px : 0px;
+        Rectangle {
+            HorizontalLayout {
+                padding-top: 14px;
+                padding-bottom: 14px;
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text { text: root.title; color: Theme.text; font-size: 17px; font-weight: 600; wrap: word-wrap; }
+                    Text { text: root.note; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Image { width: 24px; height: 24px; source: root.open ? @image-url("icons/close.svg") : @image-url("icons/open.svg"); colorize: Theme.text; }
+                }
+            }
+            TouchArea {
+                clicked => {
+                    TextInputInterface.text-input-focused = false;  // a field in it goes, and with it the keyboard
+                    root.open = !root.open;
+                }
+            }
+        }
         @children
     }
 }

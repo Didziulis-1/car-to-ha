@@ -6,12 +6,13 @@ extern crate alloc;
 use alloc::{boxed::Box, format, rc::Rc, vec::Vec, string::String};
 use core::{alloc::{GlobalAlloc, Layout}, cell::{Cell, RefCell}, time::Duration};
 use slint::platform::{software_renderer::{MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel}, Platform, PointerEventButton, WindowAdapter, WindowEvent};
-use slint::LogicalPosition;
+use slint::{LogicalPosition, Model, ModelRc, VecModel};
 slint::include_modules!();
 #[allow(dead_code)] mod unit;
 #[allow(dead_code)] mod telemetry;
 #[allow(dead_code)] mod sys;
 #[allow(dead_code)] mod http;
+mod car_list;
 mod ha;
 mod journal;
 mod late;
@@ -112,7 +113,7 @@ fn why_text(n: u32) -> String {
 
 fn link_text() -> String {
     match HA_CONFIGURED.load(Relaxed) {
-        0 => "Not set up: put CarToHa.txt on a USB stick, or fill this in".into(),
+        0 => "Not set up: put CarToHa.txt on a USB stick, or open this and fill it in".into(),
         1 => "publishing is off".into(),
         _ => match HA_PUBLISH.load(Relaxed) {
             1 => "connecting…".into(),
@@ -528,6 +529,12 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
 }
 #[no_mangle] pub extern "C" fn app_hidden() { TOLD.0.borrow_mut().health.shown = false; unit::flush() }
 
+/// Puts lines into a list on the screen. Only those that are new, so that only they are drawn again.
+fn show<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, lines: Vec<T>, set: impl FnOnce(ModelRc<T>)) {
+    if now.row_count() != lines.len() { return set(ModelRc::new(VecModel::from(lines))) }
+    for (i, l) in lines.into_iter().enumerate() { if now.row_data(i).as_ref() != Some(&l) { now.set_row_data(i, l) } }
+}
+
 /// Moves timers and animations on.
 #[no_mangle] pub extern "C" fn app_tick() {
     TOLD.0.borrow_mut().health.shown = true;
@@ -541,19 +548,22 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
     {
         static UI: AtomicU32 = AtomicU32::new(0);
         static LOG: AtomicU32 = AtomicU32::new(0);
-        if t.wrapping_sub(UI.load(Relaxed)) >= 500 {
+        let st = a.ui.global::<State>();
+        // at once when the list was opened for the first time
+        if t.wrapping_sub(UI.load(Relaxed)) >= 500 || st.get_car_open() && st.get_known().row_count() == 0 {
             UI.store(t, Relaxed);
             let snap = telemetry::sample();
-            let st = a.ui.global::<State>();
             st.set_source(source_text().into());
             st.set_range(snap.range_km.map_or("—".into(), |v| format!("{v} km").into()));
-            let trip = telemetry::trip();
-            st.set_trip(if trip.moved == 0 { "—".into() } else { format!("{:.1} km", trip.metres / 1000.0).into() });
-            st.set_trip_time(if trip.moved == 0 { "—".into() } else { format!("{:.0} min", trip.seconds / 60.0).into() });
-            st.set_door(snap.door.map_or("—", |open| if open { "Open" } else { "Shut" }).into());
             st.set_speed(snap.speed_kmh.map_or("—".into(), |v| format!("{v:.0} km/h").into()));
             st.set_heading(snap.heading_deg.map_or("—".into(), |v| heading_text(v).into()));
-            st.set_coords(snap.position.map_or("no fix".into(), |(lat, lon)| format!("{lat:.5}, {lon:.5}").into()));
+            if st.get_car_open() {
+                let row = |(name, value): car_list::Line| Row { name: name.into(), value: value.into() };
+                show(&st.get_known(), car_list::known(&snap, &telemetry::trip()).into_iter().map(row).collect(), |m| st.set_known(m));
+                let mut raw = car_list::raw(&snap).into_iter().map(row);
+                let pairs = core::iter::from_fn(|| Some(Pair { left: raw.next()?, right: raw.next().unwrap_or_default() })).collect();
+                show(&st.get_raw(), pairs, |m| st.set_raw(m));
+            }
             st.set_link(link_text().into());
             if t.wrapping_sub(LOG.load(Relaxed)) >= 10_000 { LOG.store(t, Relaxed); log(&snap.summary()); }
         }

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { Button, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
-import { Card, State, Theme } from "theme.slint";
+import { Pair, Row, Section, State, Theme } from "theme.slint";
 import { Keyboard, Keys } from "keyboard.slint";
 import "fonts/Inter-Regular.ttf";
 import "fonts/Inter-Medium.ttf";
 import "fonts/Inter-SemiBold.ttf";
 
-export { Keys, State }
+export { Keys, Pair, Row, State }
 
 // a labelled value, used across the tile and the full screen
 component Readout inherits VerticalLayout {
@@ -16,6 +16,14 @@ component Readout inherits VerticalLayout {
     spacing: 2px;
     Text { text: root.label; color: Theme.dim; font-size: 13px; font-weight: 500; }
     Text { text: root.value; color: Theme.text; font-size: root.value-size; font-weight: 600; overflow: elide; }
+}
+
+// half a line of the raw car data
+component RawCell inherits HorizontalLayout {
+    in property <Row> line;
+    spacing: 8px;
+    Text { text: root.line.name; color: Theme.dim; font-size: 13px; vertical-alignment: center; }
+    Text { horizontal-stretch: 1; text: root.line.value; color: Theme.text; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
 }
 
 // a labelled text field that drives the on-screen keyboard
@@ -122,7 +130,7 @@ export component Main inherits Window {
         Button { text: "Open full screen"; clicked => { root.open-full(); } }
     }
 
-    // full screen: 748x856 pixels. It fits, but not together with the keyboard or with long messages: then it scrolls.
+    // full screen: 748x856 pixels. Two parts, closed at first. What does not fit scrolls.
     if root.full: ScrollView {
         property <length> keyboard: Keys.open ? Keys.height : 0px;
         property <length> bottom: Keys.bottom;
@@ -135,6 +143,7 @@ export component Main inherits Window {
         }
         changed keyboard => { self.settle(); }
         changed bottom => { self.settle(); }
+        changed viewport-height => { self.settle(); }       // a part was closed: the page is not to stand below its end
         y: 0;
         height: root.height - self.keyboard;
         mouse-drag-pan-enabled: true;           // a finger comes from the unit as a mouse (src/lib.rs, app_touch)
@@ -143,24 +152,13 @@ export component Main inherits Window {
             padding: 12px;
             spacing: 10px;
             alignment: start;
-            Card {
-                title: State.source + " – Car to HA " + root.version;
-                VerticalLayout {
-                    spacing: 10px;
-                    HorizontalLayout {
-                        spacing: 12px;
-                        Readout { horizontal-stretch: 1; label: "Range"; value: State.range; }
-                        Readout { horizontal-stretch: 1; label: "Speed"; value: State.speed; }
-                        Readout { horizontal-stretch: 1; label: "Heading"; value: State.heading; }
-                    }
-                    Readout { label: "Position"; value: State.coords; value-size: 22px; }
-                }
-            }
-            Card {
+            Text { text: "Car to HA " + root.version; color: Theme.dim; font-size: 13px; font-weight: 500; }
+            Section {
                 title: State.ha-title;
-                VerticalLayout {
+                note: State.link;
+                open <=> State.ha-open;
+                if State.ha-open: VerticalLayout {
                     spacing: 8px;
-                    Text { text: State.link; color: Theme.text; font-size: 13px; wrap: word-wrap; }
                     Field { label: "Server (host or IP)"; text <=> State.ha-host; }
                     HorizontalLayout {
                         spacing: 10px;
@@ -185,12 +183,26 @@ export component Main inherits Window {
                     if State.test != "": Text { text: State.test; color: Theme.text; font-size: 14px; wrap: word-wrap; }
                 }
             }
-            Card {
-                HorizontalLayout {
-                    spacing: 12px;
-                    Readout { horizontal-stretch: 1; label: "Trip, or the last one"; value: State.trip; value-size: 17px; }
-                    Readout { horizontal-stretch: 1; label: "Driving time"; value: State.trip-time; value-size: 17px; }
-                    Readout { horizontal-stretch: 1; label: "Driver's door"; value: State.door != "" ? State.door : State.signs; value-size: 17px; }
+            Section {
+                title: "Car data";
+                note: State.source;
+                open <=> State.car-open;
+                if State.car-open: VerticalLayout {
+                    for row in State.known: HorizontalLayout {
+                        height: 28px;
+                        spacing: 12px;
+                        Text { text: row.name; color: Theme.dim; font-size: 14px; vertical-alignment: center; }
+                        Text { horizontal-stretch: 1; text: row.value; color: Theme.text; font-size: 17px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+                    }
+                    if State.raw.length > 0: Rectangle { height: 14px; }
+                    if State.raw.length > 0: Text { text: "Raw, as the car gives it"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                    if State.raw.length > 0: Text { text: "What has only a number is not identified yet."; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
+                    if State.raw.length > 0: Rectangle { height: 6px; }
+                    for pair in State.raw: Rectangle {
+                        height: 24px;
+                        RawCell { x: 0; width: (parent.width - 24px) / 2; height: 100%; line: pair.left; }
+                        RawCell { x: (parent.width + 24px) / 2; width: (parent.width - 24px) / 2; height: 100%; line: pair.right; }
+                    }
                 }
             }
         }

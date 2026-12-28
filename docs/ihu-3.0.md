@@ -94,6 +94,14 @@ a destination for the car's navigation (it would be the first thing that this ap
   move at 8 km/h. Now it counts from where the car stood.
 * `GetDriverDistraction` was a third of the log. It is not asked any more.
 
+## New in 0.9.2
+
+* The full screen has two parts, *Home Assistant* and *Car data*, both closed until they are tapped.
+* *Car data* lists all that the app has (`src/car_list.rs`): on top what is identified, with its unit, and below the numbers as the car gives them. `Car 28` is the number at
+  byte 28 of the 40, `Extra 3` byte 3 of the 14, `Satellite 9` byte 9 of what comes with a position. The last ones are the answers of the
+  read-only functions (`src/more.rs`), those that are not zero with their place.
+* The package is downloaded from a GitHub release, so that downloads are counted.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its
@@ -102,8 +110,8 @@ address in numbers, such as `192.168.1.10`: names like `homeassistant.local` are
 Write `CarToHa.txt` on a PC, with the lines `server = https://...` and `token = ...`, and put it at the top of the stick, not into a folder. Delete it from the stick
 after the test: the token in it is like a password. While it is there, it replaces what was entered by hand at each start.
 
-1. Open the app. The card *Home Assistant* says whether it was set up from the stick. *Full screen* says where the readings come from.
-   The button *Test* tries the server and the token that stand there, and says what is wrong. It changes nothing in Home Assistant.
+1. Open the app. The part *Home Assistant* says whether it was set up from the stick. *Car data* says where the readings come from.
+   In *Home Assistant*, the button *Test* tries the server and the token that stand there, and says what is wrong. It changes nothing in Home Assistant.
 2. With a foot on the brake, stay for ten seconds each in P, R, N and D.
 3. Wait half a minute. The log is copied to the stick as `CarToHa.log`, every ten seconds in the first five minutes, and that
    of the run before as `CarToHa-before.log`. The three runs before that follow within a minute, as `CarToHa-before2.log` to `4`.

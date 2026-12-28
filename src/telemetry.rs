@@ -119,7 +119,7 @@ pub fn hex(b: &[u8]) -> String {
     s
 }
 
-fn i32le(b: &[u8]) -> i32 {
+pub fn i32le(b: &[u8]) -> i32 {
     i32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
@@ -246,6 +246,9 @@ fn range(car: &[u8; 40]) -> Option<u32> {
 fn door(extra: &[u8; 14]) -> Option<bool> {
     match extra[0] { 1 => Some(true), 2 => Some(false), _ => None }
 }
+
+/// How many the last position came with.
+pub fn satellites() -> i32 { unsafe { ihu_x_victoria_satellites() } }
 
 /// Where the car is, in degrees.
 pub fn place_now() -> Option<(f64, f64)> {

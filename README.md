@@ -33,13 +33,15 @@ drive from one car; what is new since then has run in the simulator only.** The 
 - Tells where the car is every ten seconds while it drives, and every thirty while it stands (at home, over `http`, always every ten).
 - `sensor.volvo_log` has the app's log, in Home Assistant's history, so that no USB stick is needed to read it: new lines with each sending, and
   what was noted offline or before a crash as soon as there is a connection. It has no position, token or address. Its `text` is in UTC.
+- The full screen has two parts that a tap opens: **Home Assistant**, with the settings and how the last sending went, and **Car data**, with
+  everything the app has from the car: first what is identified, then the raw numbers.
 - Sends only what the car tells. Without the car's interface it shows no values, and sends only its log and its own state. A make-believe drive for the PC
   runs only if the data folder has a file `demo.txt`.
 
 ## Set up
 
 1. In Home Assistant, create a **long-lived access token** (your profile → Security).
-2. Open the tile, go full screen, and under **Home Assistant** enter the server host or IP, the port
+2. Open the tile, go full screen, tap **Home Assistant** and enter the server host or IP, the port
    (8123 by default), the token, and an entity prefix. Turn on **Publish** and press **Save**.
    Or, without typing: make a text file `CarToHa.txt` with the lines `server = https://...` and
    `token = ...`, put it at the top of a USB stick and open the app with it.
@@ -59,7 +61,8 @@ administrator, and opens all of Home Assistant: make one for the car alone, so t
 `make usb` writes a `.vbf` for a USB stick: in Homebrew, *Repositories*, *Install from USB*. Put it into a folder on the stick,
 so that the car's own software download does not offer it.
 
-`make dist && ./repo.py` writes `spappstore.json` and `packages/`, which together are a Homebrew repository. Its ID is
+`make dist && ./repo.py` writes `spappstore.json` and `packages/`. The first is a Homebrew repository; it points to the zip at a GitHub release, which
+has to be made with the one from `packages/`. With `./repo.py --here` it points to `packages/`, and needs no release. Its ID is
 `0x000000E7`, not the original's `0x000000C0`.
 
 ## Build

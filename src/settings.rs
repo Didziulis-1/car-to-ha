@@ -17,7 +17,7 @@ extern "C" {
 
 pub const NAMES: [&str; 11] = ["fuel_average", "fuel_now", "fuel_unit", "speed_unit", "distance_unit", "temperature_unit", "temperature_driver", "tyre_0", "tyre_1", "tyre_2", "tyre_3"];
 pub type Values = [i32; 11];
-const NONE: i32 = i32::MIN;
+pub const NONE: i32 = i32::MIN;
 const TRIES: &str = "set-tries.txt";
 const WELL_MS: u32 = 8000;
 const EVERY_MS: u32 = 5000;

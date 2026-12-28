@@ -45,8 +45,10 @@ RUN_BEFORE = b'the run before'
 VERSION = re.search(r'VersionName *= *(\S+)', (Path(__file__).resolve().parents[1] / 'app.conf').read_text())[1].encode()
 HA_LONG = record(b'192.168.1.50\n8123\n' + b'eyJhbGciOi.' * 16 + b'\nvolvo\n0')
 HA_TLS = record(b'https://ha.example.org\n443\nTESTTOKEN123\nvolvo\n0')
-TEST = '550,734'
-EYE, TOKEN = '700,650', '300,650'
+TEST = '540,578'                                         # with the part Home Assistant open
+EYE, TOKEN = '669,500', '300,500'
+HA_HEAD, CAR_HEAD = '380,155', '380,262'                # a tap there opens a part, or closes it
+OPEN_HA, OPEN_CAR = f'--tap 1,{HA_HEAD}', f'--tap 1,{CAR_HEAD}'
 HA_LAN = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n1')
 HERE = '--car 51.4779,-0.0015'                          # a stand-in for the car's library (Greenwich)
 OUT = {'UH1/CarToHa.txt': b'server = ha.example.org\r\ntoken = NEWTOKEN.a-b_c\r\n'}
@@ -89,33 +91,36 @@ SCENES = {
     'tile': ('--state 0.3,3 --shot 1.5,a.png --tap 2,380,783 --shot 3.5,b.png --state 4,3 --state 4.6,2 --exit-after 5.2',
              ['asking for full screen', 'state 4', 'hidden', "tile text 'Car to HA'"], DEMO),
     'full': ('--state 0.3,4 --shot 1.5,a.png --exit-after 7', ['first frame', 'state 4', 'source: Demo'], DEMO),
-    'settings': ('--state 0.3,4 --shot 1.5,a.png --exit-after 7', ['settings loaded'], {'ha.a': HA_OFF, **DEMO}),
-    'eye': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{EYE} --shot 3,b.png --tap 3.5,{EYE} --shot 4.5,c.png --exit-after 9', [], {'ha.a': HA_LONG, **DEMO}),
-    'eye-typing': (f'--state 0.3,4 --tap 2,{TOKEN} --shot 3,a.png --tap 3.5,669,580 --shot 5,b.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
-    'keyboard': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{TOKEN} --shot 3,b.png --drag 3.5,300,300,300,560 --shot 5,c.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
+    'settings': (f'--state 0.3,4 {OPEN_HA} --shot 1.5,a.png --exit-after 7', ['settings loaded'], {'ha.a': HA_OFF, **DEMO}),
+    # each part is opened and closed again, also with the page moved and with the keyboard there: then it is as at the start
+    'parts': (f'--state 0.3,4 --shot 1.7,a.png --tap 2,{CAR_HEAD} --shot 3,b.png --drag 3.3,300,600,300,560 --tap 4.3,380,200 --shot 5.3,c.png '
+              f'--tap 5.6,{HA_HEAD} --tap 6.4,{TOKEN} --shot 7.6,d.png --tap 8,{HA_HEAD} --shot 9.2,e.png --exit-after 10', [], {'ha.a': HA_OFF, **DEMO}),
+    'eye': (f'--state 0.3,4 {OPEN_HA} --shot 1.5,a.png --tap 2,{EYE} --shot 3,b.png --tap 3.5,{EYE} --shot 4.5,c.png --exit-after 9', [], {'ha.a': HA_LONG, **DEMO}),
+    'eye-typing': (f'--state 0.3,4 {OPEN_HA} --tap 2,{TOKEN} --shot 3,a.png --tap 3.5,{EYE} --shot 5,b.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
+    'keyboard': (f'--state 0.3,4 {OPEN_HA} --shot 1.5,a.png --tap 2,{TOKEN} --shot 3,b.png --drag 3.5,300,560,300,300 --shot 5,c.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
     # publishing is off in these, so that whatever is sent comes from the test
-    'test': (f'--state 0.3,4 --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 8', ['sent GET /api/ HTTP', 'sent POST /api/template', 'test: It works'], {'ha.a': HA_OFF, **DEMO}, ['/api/states']),
-    'test-token': (f'--http 401 --state 0.3,4 --tap 1.5,{TEST} --exit-after 8', ['does not accept this token'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
-    'test-not-admin': (f'--not-admin --state 0.3,4 --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 8', ['not an administrator'], {'ha.a': HA_OFF, **DEMO}, ['It works']),
-    'test-other': (f'--other-server --state 0.3,4 --tap 1.5,{TEST} --exit-after 8', ['it is not Home Assistant'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
-    'test-offline': (f'--net-error 10060 --state 0.3,4 --tap 1.5,{TEST} --exit-after 8', ['test: Failed: no good answer (10060)'], {'ha.a': HA_OFF, **DEMO}),
-    'test-firewall': (f'--firewall 3 --state 0.3,4 --tap 1.5,{TEST} --exit-after 14', ['way 3', 'test: It works'], {'ha.a': HA_OFF, **DEMO}),
-    'test-https': (f'--tls good.pem --state 0.3,4 --tap 1.5,{TEST} --exit-after 14', ['secure connection', 'test: It works'], {'ha.a': HA_TLS, **DEMO}, ['/api/states']),
-    'test-empty': (f'--state 0.3,4 --tap 1.5,{TEST} --exit-after 6', [], DEMO, ['sim: sent', '[ha] testing']),
+    'test': (f'--state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 8', ['sent GET /api/ HTTP', 'sent POST /api/template', 'test: It works'], {'ha.a': HA_OFF, **DEMO}, ['/api/states']),
+    'test-token': (f'--http 401 --state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --exit-after 8', ['does not accept this token'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
+    'test-not-admin': (f'--not-admin --state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 8', ['not an administrator'], {'ha.a': HA_OFF, **DEMO}, ['It works']),
+    'test-other': (f'--other-server --state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --exit-after 8', ['it is not Home Assistant'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
+    'test-offline': (f'--net-error 10060 --state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --exit-after 8', ['test: Failed: no good answer (10060)'], {'ha.a': HA_OFF, **DEMO}),
+    'test-firewall': (f'--firewall 3 --state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --exit-after 14', ['way 3', 'test: It works'], {'ha.a': HA_OFF, **DEMO}),
+    'test-https': (f'--tls good.pem --state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --exit-after 14', ['secure connection', 'test: It works'], {'ha.a': HA_TLS, **DEMO}, ['/api/states']),
+    'test-empty': (f'--state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --exit-after 6', [], DEMO, ['sim: sent', '[ha] testing']),
     'publish': ('--state 0.3,3 --exit-after 4', ['[ha] published'], {'ha.a': HA_ON, **DEMO}),
     'a15': (f'{HERE} --cpu a15 --state 0.3,4 --exit-after 2.5', ['first frame', 'source: Car'], None),
     'no-hmi': ('--without iviextension.dll --exit-after 3', ['IVIExtension.dll: error', 'first frame'], None),
     'idle': ('--state 0.3,3 --exit-after 14', [], DEMO),
     'runs': ('--state 0.3,3 --exit-after 42', [], {**DEMO, 'run.txt': b'1', **{f'run-{n}.log': b'run %d' % n for n in range(5)}}),
     # the car's library, on the processor of an IHU 3.0
-    'car': (f'{HERE} --state 0.3,4 --shot 1.5,a.png --exit-after 14',
+    'car': (f'{HERE} --state 0.3,4 {OPEN_CAR} --shot 1.5,a.png --exit-after 14',
             ['source: Car', 'signals: 40 bytes and 14', '[car] changed', 'kmh=0.0 deg=-1', GPS, '"latitude":51.477900,"longitude":-0.001500', 'volvo_speed', '"state":0,', '[ha] published',
              'sensor.volvo_range HTTP', '"state":710,', 'binary_sensor.volvo_driver_door HTTP', '"state":"off"', 'sensor.volvo_app HTTP', '"state":"on screen"', '"running_min":0', 'sensor.volvo_car_values HTTP', '"extra":"02020202020101010101e1000200"'],
             {'ha.a': HA_ON}, ['"home"', 'volvo_gear', 'volvo_heading', 'volvo_trip', 'volvo_last_parked']),
     # the trip begins, ends with the car at rest for 20 seconds, and that is told at once
-    'trip': (f'{HERE} --car-moves 72,90 --car-starts 3 --car-stops 23 --state 0.3,4 --shot 30,a.png --exit-after 52', ['volvo_trip_distance', '"state":0.4,', 'volvo_trip_time', 'volvo_last_parked', '"state":"2026-12-27T01:16:43+00:00"'], {'ha.a': HA_ON}),
+    'trip': (f'{HERE} --car-moves 72,90 --car-starts 3 --car-stops 23 --state 0.3,4 {OPEN_CAR} --shot 30,a.png --exit-after 52', ['volvo_trip_distance', '"state":0.4,', 'volvo_trip_time', 'volvo_last_parked', '"state":"2026-12-27T01:16:43+00:00"'], {'ha.a': HA_ON}),
     # a trip from before is still there, and its record is not spoilt by one that is damaged
-    'trip-kept': (f'{HERE} --state 0.3,4 --shot 3,a.png --exit-after 14', ['"state":12.3,', '"state":20,', '"state":"2026-12-28T06:40:38+00:00"'], {'ha.a': HA_ON, 'trip.a': record(b'12345 1200 1798440038 1798440038')}),
+    'trip-kept': (f'{HERE} --state 0.3,4 {OPEN_CAR} --shot 3,a.png --exit-after 14', ['"state":12.3,', '"state":20,', '"state":"2026-12-28T06:40:38+00:00"'], {'ha.a': HA_ON, 'trip.a': record(b'12345 1200 1798440038 1798440038')}),
     'trip-damaged': (f'{HERE} --state 0.3,4 --exit-after 14', ['[ha] published'], {'ha.a': HA_ON, 'trip.a': record(b'12345 x')}, ['volvo_trip']),
     'door': (f'{HERE} --door-opens 13 --state 0.3,4 --exit-after 19', ['"state":"off"', '"state":"on"'], {'ha.a': HA_ON}),
     'hidden': (f'{HERE} --state 0.3,4 --state 13,3 --state 13.6,2 --exit-after 24', ['"state":"on screen"', '"state":"hidden"'], {'ha.a': HA_ON}),
@@ -125,7 +130,7 @@ SCENES = {
     'name-lost-stranger': (f'{HERE} --tls name.pem --no-names 0 --state 0.3,4 --exit-after 4', ['publish failed: Tls(56)'], {**OUT_ON, 'address.a': KNOWN}, ['sim: sent']),
     'name-lost-http': (f'{HERE} --no-names 0 --state 0.3,4 --exit-after 4', ['Resolve(11001)'], {'ha.a': HA_NAME, 'address.a': KNOWN_HOME}, ['sim: sent']),
     # after a lost connection it is tried again in five seconds, not in thirty
-    'soon-again': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 7 --state 0.3,4 --exit-after 14', ['publish failed: Net(Connect(10060))', '[ha] published', '"failed_on_screen":2'], OUT_ON),
+    'soon-again': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 7 --state 0.3,4 --exit-after 14', ['publish failed: Net(Connect(10060))', '[ha] published'], OUT_ON),
     # over the internet: every ten seconds while the car drives, every thirty while it stands; and a sign of life each minute
     'often': (f'{HERE} --tls good.pem --car-moves 50,90 --state 0.3,4 --exit-after 38', ['[ha] published'], OUT_ON, [LATE]),
     'seldom': (f'{HERE} --tls good.pem --state 0.3,4 --exit-after 38', ['[ha] published'], OUT_ON, [LATE]),
@@ -139,26 +144,26 @@ SCENES = {
     'log-refused': (f'{HERE} --log-status 400 --state 0.3,4 --exit-after 14', ['[ha] published'], {'ha.a': HA_ON}, ['publish failed']),
     # the other library: all of it, a unit that lacks a function, and one where asking ends the app
     'fuel': (f'{HERE} --settings --state 0.3,4 --exit-after 42', ['[set] goes well', '"fuel_average":78,"fuel_now":-1,"fuel_unit":2,"speed_unit":0,"distance_unit":1,"temperature_unit":0,"temperature_driver":-5,"tyre_0":10,"tyre_1":11,"tyre_2":12,"tyre_3":13,"icon"'], MORE),
-    'tyres': (f'{HERE} --settings --fuel 97,212,0,104 --state 0.3,4 --exit-after 36', ['sensor.volvo_tyre_1 HTTP', '"state":2.60,', 'sensor.volvo_tyre_3 HTTP', '"state":2.65,', 'sensor.volvo_tyre_4 HTTP', 'sensor.volvo_fuel_last_km HTTP', '"state":21.2,'], {'ha.a': HA_ON}),
+    'tyres': (f'{HERE} --settings --fuel 97,212,0,104 --state 0.3,4 {OPEN_CAR} --shot 34,a.png --exit-after 36', ['sensor.volvo_tyre_1 HTTP', '"state":2.60,', 'sensor.volvo_tyre_3 HTTP', '"state":2.65,', 'sensor.volvo_tyre_4 HTTP', 'sensor.volvo_fuel_last_km HTTP', '"state":21.2,'], {'ha.a': HA_ON}),
     'tyres-none': (f'{HERE} --settings --fuel 0,0,0,252 --state 0.3,4 --exit-after 36', ['[set] goes well', '"tyre_3":255'], {'ha.a': HA_ON}, ['volvo_tyre', 'volvo_fuel']),
     'fuel-less': (f'{HERE} --settings --no-export GetTirePressure --no-export GetTempDriver --state 0.3,4 --exit-after 36', ['misses ?GetTirePressure@APS', '"temperature_unit":0,"icon"'], {'ha.a': HA_ON}),
     'fuel-none': (f'{HERE} --state 0.3,4 --exit-after 24', ['AppSettingLib.dll: error 126', '[ha] published'], {'ha.a': HA_ON}, ['fuel_']),
     'fuel-ends-it': (f'{HERE} --settings --more-crash --state 0.3,4 --exit-after 32', ['asks AppSettingLib'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 1'}, ['[set] goes well']),
     'fuel-left-out': (f'{HERE} --settings --more-crash --state 0.3,4 --exit-after 32', ['[set] left out', '[ha] published'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 2'}, ['asks AppSettingLib']),
     # speed and heading from the position alone
-    'drive': (f'{HERE} --car-moves 50,250 --state 0.3,4 --shot 8,a.png --exit-after 14', ['volvo_speed', '"state":250,', '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear']),
+    'drive': (f'{HERE} --car-moves 50,250 --state 0.3,4 {OPEN_CAR} --shot 8,a.png --exit-after 14', ['volvo_speed', '"state":250,', '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear']),
     'drive-slowly': (f'{HERE} --car-moves 6,0 --state 0.3,4 --exit-after 14', ['"state":6,', 'deg=0'], {'ha.a': HA_ON}),
-    'no-library': ('--state 0.3,4 --shot 1.5,a.png --exit-after 4', ['QtVictoriaIF.dll: error 126', 'source: Nothing', 'sensor.volvo_log HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed', '_car_values', '48.8']),
+    'no-library': (f'--state 0.3,4 {OPEN_CAR} --shot 1.5,a.png --exit-after 4', ['QtVictoriaIF.dll: error 126', 'source: Nothing', 'sensor.volvo_log HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed', '_car_values', '48.8']),
     'other-size': (f'{HERE} --car-size 900 --state 0.3,4 --exit-after 4', ['signals: 900 bytes', 'source: Car', GPS, '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear', ' car=']),
     'no-signals': (f'{HERE} --no-export GetInfo --state 0.3,4 --exit-after 4', ['misses ?GetInfo@', 'source: Car', GPS], {'ha.a': HA_ON}, ['volvo_gear']),
     'no-position': (f'{HERE} --no-export RequestGNSSData --state 0.3,4 --exit-after 4', ['source: Car', '[car] changed', 'sensor.volvo_log HTTP', 'sensor.volvo_app HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed']),
-    'more': (f'{HERE} --state 0.3,4 --exit-after 24', [f'{len(NAMES)} names, 3 to read', 'GetTirePressure@QVICIFCarSignal=f000f100f200f300', 'GetTirePressure@QVICIFCarSignal=f000f100f200c700',
+    'more': (f'{HERE} --state 0.3,4 {OPEN_CAR} --exit-after 24', [f'{len(NAMES)} names, 3 to read', 'GetTirePressure@QVICIFCarSignal=f000f100f200f300', 'GetTirePressure@QVICIFCarSignal=f000f100f200c700',
               'GetDoorOpen@QVICIFCarSignal=01000000', 'GetIgnition@QVICIFCarStat=03000000', 'goes well', '090d100000001a0c1b01102b15060000 sats=9'], MORE),
     'more-ends-it': (f'{HERE} --more-crash --state 0.3,4 --exit-after 16', ['asks GetIgnition@QVICIFCarStat'], {**MORE, 'more-tries.txt': VERSION + b' 1'}, ['goes well']),
     'more-left-out': (f'{HERE} --more-crash --state 0.3,4 --exit-after 14', ['left out', '[ha] published'], {**MORE, 'more-tries.txt': VERSION + b' 2'}, ['[more] asks']),
     'more-damaged': (f'{HERE} --state 0.3,4 --exit-after 14', ['has no list of names', '[ha] published'], {**MORE, 'Windows/QtVictoriaIF.dll': MORE['Windows/QtVictoriaIF.dll'][:0x420]}, ['asks']),
     'car-ends-it': (f'{HERE} --car-crash --state 0.3,4 --exit-after 4', [], {'car-tries.txt': b'1'}, ['source:']),
-    'held-back': (f'{HERE} --car-crash --state 0.3,4 --shot 1.5,a.png --exit-after 4', ['source: HeldBack', 'first frame'], {'ha.a': HA_ON, 'car-tries.txt': b'2'}, ['_gps', '_speed', '_car_values']),
+    'held-back': (f'{HERE} --car-crash --state 0.3,4 {OPEN_CAR} --shot 1.5,a.png --exit-after 4', ['source: HeldBack', 'first frame'], {'ha.a': HA_ON, 'car-tries.txt': b'2'}, ['_gps', '_speed', '_car_values']),
     'firewall-1': (f'{HERE} --firewall 1 --state 0.3,4 --exit-after 6', ['publish failed: Net(Connect(10013))', 'way 1', '[ha] published'], {'ha.a': HA_LAN}, ['way 2']),
     'firewall-2': (f'{HERE} --firewall 2 --late --state 0.3,4 --exit-after 9', ['publish failed: Net(Connect(10013))', 'way 2', '[ha] published'], {'ha.a': HA_LAN}, ['way 3']),
     'firewall-3': (f'{HERE} --firewall 3 --state 0.3,4 --exit-after 12', ['way 3', '[ha] published'], {'ha.a': HA_LAN}),
@@ -282,6 +287,10 @@ def scene(name):
     if name == 'fuel-ends-it' and (data / 'set-tries.txt').read_bytes() != VERSION + b' 2':
         bad.append('the try is not counted')
     if name == 'soon-again':
+        # the first may go wrong before the unit says that the app is on the screen
+        m = re.search(r'"failed_on_screen":(\d+),"failed_hidden":(\d+)', log)
+        if not m or int(m[1]) + int(m[2]) != 2:
+            bad.append(f'failures told: {m and m[0]}, not two')
         at = [int(h) * 3600 + int(m) * 60 + int(s) for h, m, s in re.findall(r'(\d\d):(\d\d):(\d\d) \[ha\] sending', (d / 'root/UH1/CarToHa.log').read_text())]
         if len(at) < 3 or any(not 4 <= (b - a) % 86400 <= 7 for a, b in zip(at, at[1:3])):
             bad.append(f'sent at {at}, not every five seconds')
@@ -320,48 +329,58 @@ def pictures():
     tile.paste(bare, (8, 320, 756, 896))
     if len(tile.getcolors(1 << 20)) != 1:
         bad.append('something is drawn outside the tile')
-    # the full screen shows live readouts (not a blank card)
-    full = pic('full/a.png')
-    if not any(min(full.getpixel((x, y))) > 180 for x in range(50, 300) for y in range(170, 230)):
-        bad.append('the full screen shows no readouts')
+    # the full screen: two parts, closed at the start. Open, the list of car data has a value in each of its first lines
+    light = lambda p, x0, x1, y0, y1: any(min(p.getpixel((x, y))) > 180 for x in range(x0, x1) for y in range(y0, y1))
+    a, b, c, d, e = (pic(f'parts/{n}.png') for n in 'abcde')
+    for name, p in (('full', pic('full/a.png')), ('parts', a)):
+        if not light(p, 40, 300, 125, 155) or not light(p, 40, 300, 235, 262) or light(p, 20, 730, 320, 900):
+            bad.append(f'{name}: not two closed parts')
+    if not all(light(b, 550, 710, 328 + 39 * n - 14, 328 + 39 * n + 14) for n in range(14)):
+        bad.append('the car data is not listed')
+    if d.getpixel((18, 890)) == a.getpixel((18, 890)):
+        bad.append('no keyboard')
+    # the last lines of the page are the place of the keyboard, too
+    bad += [f'parts: {n} is not closed again' for n, p in (('the car data', c), ('Home Assistant', e)) if p.crop((10, 56, 758, 912)).tobytes() != a.crop((10, 56, 758, 912)).tobytes()]
     # the whole form fits, down to the button that saves
     accent = lambda p, x, y: p.getpixel((x, y))[2] > 230 and p.getpixel((x, y))[1] < 215
     row = lambda p, y: sum(min(p.getpixel((x, y))) > 180 for x in range(60, 620))
     a, b, c = (pic(f'eye/{n}.png') for n in 'abc')
-    if not accent(a, 620, 734):
+    if not accent(a, 620, 578):
         bad.append('the button that saves is not on the screen')
     # the eye shows the whole token, all four lines of it, the last a short one, without the keyboard, and hides it again.
     # Measured from the box's own borders: after typing, the page may stand further down
     for p, name in ((b, 'eye'), (pic('eye-typing/b.png'), 'eye-typing')):
-        box = [y for y in range(570, 745) if sum(min(p.getpixel((x, y))) > 120 for x in range(60, 620)) > 540]
+        box = [y for y in range(430, 640) if sum(min(p.getpixel((x, y))) > 120 for x in range(60, 620)) > 540]
         lines = [max(row(p, y) for y in range(box[0] + 16 + 22 * n, box[0] + 32 + 22 * n)) for n in range(4)] if box else [0] * 4
         if not box or box[-1] - box[0] < 100 or min(lines[:3]) <= 20 or not 8 < lines[3] < 200 or p.getpixel((18, 890)) != p.getpixel((18, 660)):
             bad.append(f'{name}: the token is not shown')
-    if a.crop((40, 600, 710, 760)).tobytes() != c.crop((40, 600, 710, 760)).tobytes():
+    if a.crop((40, 450, 710, 620)).tobytes() != c.crop((40, 450, 710, 620)).tobytes():
         bad.append('the token is not hidden again')
     # the field that is typed in stands above the keyboard, and a finger moves the page
     a, b, c = (pic(f'keyboard/{n}.png') for n in 'abc')
-    lines = [y for y in range(500, 640) if accent(b, 300, y)]
+    lines = [y for y in range(430, 620) if accent(b, 300, y)]
     if not lines or lines[-1] - lines[0] < 60:
         bad.append('the keyboard covers the field')
-    if b.getpixel((400, 64)) == a.getpixel((400, 64)) or c.getpixel((400, 64)) != a.getpixel((400, 64)):
+    if b.getpixel((400, 64)) != a.getpixel((400, 64)) or c.getpixel((400, 64)) == a.getpixel((400, 64)):
         bad.append('the page does not scroll')
     # no text may widen the page: the cards end inside it, with a margin before the scroll bar, and there is no bar below
-    for name in ('car', 'held-back', 'no-library', 'refused', 'settings', 'stick', 'stick-no-token', 'https', 'drive', 'trip', 'trip-kept'):
+    for name in ('car', 'held-back', 'no-library', 'refused', 'settings', 'stick', 'stick-no-token', 'https', 'drive', 'trip', 'trip-kept', 'tyres'):
         p = pic(f'{name}/a.png')
-        page, card = p.getpixel((20, 660)), p.getpixel((500, 300))
+        page, card = p.getpixel((20, 660)), p.getpixel((500, 118))
         if page == card or p.getpixel((730, 660)) != page or any(p.getpixel((500, y)) != page for y in range(896, 911)):
             bad.append(f'{name}: the page is wider than the screen')
     return bad
 
 
-shutil.rmtree(out, ignore_errors=True)
-certificates()
+# run.py package folder [scene ...]: with names, only these once more, and then the pictures of all
+only = sys.argv[3:]
+for old in [out / n for n in only] or [out]: shutil.rmtree(old, ignore_errors=True)
+if not only: certificates()
 with ThreadPoolExecutor(8) as pool:
     # the longest first, so that none is left over to run alone at the end
-    order = sorted(SCENES, key=lambda n: -float(re.search(r'--exit-after ([\d.]+)', SCENES[n][0])[1]))
+    order = sorted(only or SCENES, key=lambda n: -float(re.search(r'--exit-after ([\d.]+)', SCENES[n][0])[1]))
     done = dict(zip(order, pool.map(scene, order)))
-results = {name: done[name] for name in SCENES}
+results = {name: done[name] for name in SCENES if name in done}
 results['pictures'] = pictures() if not any(results.values()) else ['not looked at']
 for name, bad in results.items():
     print('PASS' if not bad else 'FAIL', name, *bad, sep='  ')

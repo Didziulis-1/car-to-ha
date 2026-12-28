@@ -102,6 +102,12 @@ fn find(log: &dyn Fn(&str)) -> Vec<Reader> {
     readers
 }
 
+/// What they gave last, without the "Get" and the class.
+pub fn values() -> Vec<(String, Vec<u8>)> {
+    let name = |label: &str| label.split('@').next().unwrap_or(label).trim_start_matches("Get").into();
+    MORE.0.borrow().readers.iter().filter_map(|r| Some((name(&r.label), r.last.clone()?))).collect()
+}
+
 /// It has gone well, or is left out.
 pub fn done() -> bool { MORE.0.borrow().state >= 2 }
 
