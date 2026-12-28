@@ -40,12 +40,13 @@ def record(data: bytes, number: int = 1) -> bytes:
 HA_OFF = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n0')
 # publishing ON, at a loopback IP (so no DNS); the sim's WS2 loopback answers HTTP 200.
 HA_ON = record(b'127.0.0.1\n8123\nTESTTOKEN123\nvolvo\n1')
+HA_NO_LOG = record(b'127.0.0.1\n8123\nTESTTOKEN123\nvolvo\n1\n0')      # these have the sixth line, new in 0.9.4
 
 RUN_BEFORE = b'the run before'
 VERSION = re.search(r'VersionName *= *(\S+)', (Path(__file__).resolve().parents[1] / 'app.conf').read_text())[1].encode()
 HA_LONG = record(b'192.168.1.50\n8123\n' + b'eyJhbGciOi.' * 16 + b'\nvolvo\n0')
 HA_TLS = record(b'https://ha.example.org\n443\nTESTTOKEN123\nvolvo\n0')
-TEST = '540,578'                                         # with the part Home Assistant open
+TEST, SAVE, LOG = '540,631', '655,631', '80,631'         # with the part Home Assistant open
 EYE, TOKEN = '669,500', '300,500'
 HA_HEAD, CAR_HEAD = '380,155', '380,262'                # a tap there opens a part, or closes it
 OPEN_HA, OPEN_CAR = f'--tap 1,{HA_HEAD}', f'--tap 1,{CAR_HEAD}'
@@ -142,6 +143,11 @@ SCENES = {
     'log': (f'{HERE} --car-moves 50,90 --state 0.3,4 --exit-after 34', ['sensor.volvo_log HTTP'], {**MORE, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 %d' % LONG_LOG.index(b'06:00:00 [x] line 5\r')}),
     'log-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --state 0.3,4 --exit-after 34', ['[ha] published'], {**OUT_ON, 'run.txt': b'2', 'run-2.log': b'', 'log-sent.txt': b'2 0'}),
     'log-refused': (f'{HERE} --log-status 400 --state 0.3,4 --exit-after 14', ['[ha] published'], {'ha.a': HA_ON}, ['publish failed']),
+    # the log switched off: by the settings, by the stick, on the screen; and on again, when what was noted before is not sent
+    'log-off': (f'{HERE} --state 0.3,4 {OPEN_HA} --shot 2,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS, 'sensor.volvo_app HTTP', 'sensor.volvo_car_values HTTP'], {**MORE, 'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
+    'log-off-stick': (f'{HERE} --state 0.3,4 --exit-after 14', ['set up from the USB stick', 'sensor.volvo_log HTTP', GPS], {'UH1/CarToHa.txt': b'server = 127.0.0.1\ntoken = NEWTOKEN.a-b_c\nlog = no\n'}),
+    'log-off-tap': (f'{HERE} --state 0.3,4 {OPEN_HA} --tap 4,{LOG} --tap 5,{SAVE} --shot 6.5,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS], MORE),
+    'log-on-again': (f'{HERE} --state 0.3,4 {OPEN_HA} --tap 4,{LOG} --tap 5,{SAVE} --shot 6.5,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS], {**MORE, 'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
     # the other library: all of it, a unit that lacks a function, and one where asking ends the app
     'fuel': (f'{HERE} --settings --state 0.3,4 --exit-after 42', ['[set] goes well', '"fuel_average":78,"fuel_now":-1,"fuel_unit":2,"speed_unit":0,"distance_unit":1,"temperature_unit":0,"temperature_driver":-5,"tyre_0":10,"tyre_1":11,"tyre_2":12,"tyre_3":13,"icon"'], MORE),
     'tyres': (f'{HERE} --settings --fuel 97,212,0,104 --state 0.3,4 {OPEN_CAR} --shot 34,a.png --exit-after 36', ['sensor.volvo_tyre_1 HTTP', '"state":2.60,', 'sensor.volvo_tyre_3 HTTP', '"state":2.65,', 'sensor.volvo_tyre_4 HTTP', 'sensor.volvo_fuel_last_km HTTP', '"state":21.2,'], {'ha.a': HA_ON}),
@@ -197,8 +203,9 @@ SCENES = {
     'token': (f'{HERE} --http 401 --state 0.3,4 --exit-after 4', ['publish failed: Status(401)'], {'ha.a': HA_ON}),
 }
 # what must be kept in the end: the settings, and the file that counts the tries
-SETTINGS = {'stick': b'127.0.0.1\n8123\nNEWTOKEN.a-b_c\nvolvo\n1', 'stick-utf16': b'127.0.0.1\n8124\nNEWTOKEN.a-b_c\nv60\n0',
-            'https': b'https://ha.example.org\n443\nNEWTOKEN.a-b_c\nvolvo\n1', 'stick-no-token': HA_OFF[16:], 'stick-http-out': HA_OFF[16:], 'stick-bad-token': HA_OFF[16:]}
+SETTINGS = {'stick': b'127.0.0.1\n8123\nNEWTOKEN.a-b_c\nvolvo\n1\n1', 'stick-utf16': b'127.0.0.1\n8124\nNEWTOKEN.a-b_c\nv60\n0\n1',
+            'log-off': HA_NO_LOG[16:], 'log-off-stick': b'127.0.0.1\n8123\nNEWTOKEN.a-b_c\nvolvo\n1\n0', 'log-off-tap': HA_NO_LOG[16:], 'log-on-again': HA_ON[16:] + b'\n1',
+            'https': b'https://ha.example.org\n443\nNEWTOKEN.a-b_c\nvolvo\n1\n1', 'stick-no-token': HA_OFF[16:], 'stick-http-out': HA_OFF[16:], 'stick-bad-token': HA_OFF[16:]}
 TRIES = {'car': b'0', 'car-ends-it': b'2', 'held-back': b'1', 'no-library': b'1'}
 
 
@@ -265,8 +272,9 @@ def scene(name):
         kept = (data / 'more-tries.txt').read_bytes()
         if kept != (b'well' if name == 'more' else VERSION + b' 2'):
             bad.append(f'tries of more: {kept}')
-    if name in ('often', 'seldom') and log.count('[ha] published') not in ((4,) if name == 'often' else (2,)):
-        bad.append(f"sent {log.count('[ha] published')} times")
+    rounds = sum('[ha] published' in ln for ln in log.splitlines() if not ln.startswith('sim: sent'))    # a slow one is told in the log that is sent, too
+    if name in ('often', 'seldom') and rounds != (4 if name == 'often' else 2):
+        bad.append(f'sent {rounds} times')
     # the log that was sent: nothing private in it, and all lines once and in their order
     told = [json.loads(m[1]) for m in re.finditer(r'^sim: sent POST /api/states/sensor\.\w+_log HTTP.*? \|  \| (\{.*\})$', log, re.M)]
     text = ''.join(j['attributes']['text'] for j in told)
@@ -280,6 +288,19 @@ def scene(name):
         if got != lines[:len(got)] or len(lines) - len(got) > 6 or len(got) < (900 if name == 'log' else 20):
             at = next((i for i, (a, b) in enumerate(zip(got, lines)) if a != b), -1)
             bad.append(f'the log that was sent is another one: {len(got)} lines of {len(lines)}, first {got[at:at + 1]} for {lines[at:at + 1]}')
+    if name.startswith(('log-off-', 'log-on')) or name == 'log-off':
+        states = [j['state'] for j in told]
+        whole = (d / 'root/UH1/CarToHa.log').read_text(errors='replace')
+        if '[ha] sending' not in whole:
+            bad.append('the stick has no log')
+        if name == 'log-off-tap':
+            if len(states) < 2 or states[-1] != 'off' or 'off' in states[:-1] or '[find]' in text:
+                bad.append(f'not the log and then off: {states}')
+        elif name == 'log-on-again':
+            if len(states) < 2 or states[0] != 'off' or 'off' in states[1:] or '[x]' in text or 'first frame' in text or '[find]' not in text or 'first frame' not in whole:
+                bad.append(f'not off and then only what is new: {states}')
+        elif states != ['off'] or log.count('[ha] published') < 2 - (name == 'log-off-stick'):
+            bad.append(f'the log is not off: {states}')
     if name == 'log-offline' and text.count('publish failed: Net(Connect(10060))') < 2:
         bad.append('what went wrong offline was not told')
     if name == 'late':
@@ -350,7 +371,7 @@ def pictures():
     accent = lambda p, x, y: p.getpixel((x, y))[2] > 230 and p.getpixel((x, y))[1] < 215
     row = lambda p, y: sum(min(p.getpixel((x, y))) > 180 for x in range(60, 620))
     a, b, c = (pic(f'eye/{n}.png') for n in 'abc')
-    if not accent(a, 620, 578):
+    if not accent(a, 620, 631):
         bad.append('the button that saves is not on the screen')
     # the eye shows the whole token, all four lines of it, the last a short one, without the keyboard, and hides it again.
     # Measured from the box's own borders: after typing, the page may stand further down
@@ -369,7 +390,7 @@ def pictures():
     if b.getpixel((400, 64)) != a.getpixel((400, 64)) or c.getpixel((400, 64)) == a.getpixel((400, 64)):
         bad.append('the page does not scroll')
     # no text may widen the page: the cards end inside it, with a margin before the scroll bar, and there is no bar below
-    for name in ('car', 'held-back', 'no-library', 'refused', 'settings', 'stick', 'stick-no-token', 'https', 'drive', 'trip', 'trip-kept', 'tyres'):
+    for name in ('car', 'held-back', 'no-library', 'refused', 'settings', 'stick', 'stick-no-token', 'https', 'drive', 'trip', 'trip-kept', 'tyres', 'log-off', 'log-on-again'):
         p = pic(f'{name}/a.png')
         page, card = p.getpixel((20, 660)), p.getpixel((500, 118))
         if page == card or p.getpixel((730, 660)) != page or any(p.getpixel((500, y)) != page for y in range(896, 911)):

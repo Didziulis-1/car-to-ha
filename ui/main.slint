@@ -167,12 +167,18 @@ export component Main inherits Window {
                     }
                     Secret { label: "Long-lived access token"; text <=> State.ha-token; }
                     HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Switch { checked <=> State.ha-enabled; }
+                        Text { text: "Publish to Home Assistant"; color: Theme.text; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
                         spacing: 10px;
                         alignment: space-between;
                         HorizontalLayout {
                             spacing: 8px;
-                            Switch { checked <=> State.ha-enabled; }
-                            Text { text: "Publish to Home Assistant"; color: Theme.text; vertical-alignment: center; }
+                            Switch { checked <=> State.ha-log; }
+                            Text { text: "Send the log too"; color: Theme.text; vertical-alignment: center; }
                         }
                         HorizontalLayout {
                             spacing: 8px;

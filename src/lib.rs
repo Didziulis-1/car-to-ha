@@ -142,6 +142,7 @@ fn source_text() -> &'static str {
 
 /// Settings that were entered or came from a stick: kept, and used from the next publish on.
 fn use_settings(cfg: &ha::Config) {
+    if cfg.log && ha::Config::stored().is_some_and(|c| !c.log) { journal::skip() }
     unit::save("ha", &cfg.to_record());
     refresh_configured();
     HA_PUBLISH.store(0, Relaxed);
@@ -187,6 +188,7 @@ fn load_settings(ui: &Main) {
         s.set_ha_token(c.token.into());
         s.set_ha_prefix(c.prefix.into());
         s.set_ha_enabled(c.enabled);
+        s.set_ha_log(c.log);
         log("[ha] settings loaded");
     }
     refresh_configured();
@@ -204,6 +206,7 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
         token: s.get_ha_token().as_str().trim().into(),
         prefix: if prefix.is_empty() { "volvo" } else { prefix }.into(),
         enabled: s.get_ha_enabled(),
+        log: s.get_ha_log(),
     };
     if !cfg.host.is_empty() { cfg.set_address(port)? }
     Ok(cfg)
@@ -466,10 +469,12 @@ fn publish_tick() {
     let asked = cfg.clone();
     let items: Vec<ha::Item> = ha::items(&cfg, &snap, &telemetry::trip(), &TOLD.0.borrow().health).into_iter().filter(is_new).collect();
     let sending = items.clone();
-    let (journal, end) = journal::next(&cfg);
+    let (journal, end) = if cfg.log { let (j, end) = journal::next(&cfg); (j, Some(end)) } else { (Vec::new(), None) };
+    let off: Vec<ha::Item> = (!cfg.log).then(|| journal::off(&cfg)).into_iter().filter(is_new).collect();
     let (mut extra, until) = late::next(&cfg);
     let n_late = extra.len();
     extra.extend(journal);
+    extra.extend(off.iter().cloned());
     let failed = snap.clone();
     log("[ha] sending");
     let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending, &extra), move |news| {
@@ -480,7 +485,8 @@ fn publish_tick() {
                     let last = HA_WHEN.load(Relaxed);
                     if last != 0 { let h = &mut TOLD.0.borrow_mut().health; h.longest_gap_s = h.longest_gap_s.max(now().wrapping_sub(last) / 1000) }
                     HA_FAILS.store(0, Relaxed);
-                    if same_server(&asked) { have_sent(&items); ARRIVED.0.set(place.or(ARRIVED.0.get())); journal::taken(end);
+                    if same_server(&asked) { have_sent(&items); have_sent(&off); ARRIVED.0.set(place.or(ARRIVED.0.get()));
+                        if let Some(end) = end { journal::taken(end) }
                         if let Some(at) = place { late::arrived(at) }
                         if n_late > 0 {
                             log(&format!("[ha] and {n_late} places from before"));

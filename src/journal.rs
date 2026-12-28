@@ -92,8 +92,19 @@ pub fn next(cfg: &Config) -> (Vec<Item>, At) {
     (parts, p)
 }
 
+/// In place of the lines, when the log is not to be sent.
+pub fn off(cfg: &Config) -> Item { item(cfg, "Sending the log is switched off in the app.", "off") }
+
+/// What is noted up to now is not sent any more: for when the log is switched on again.
+pub fn skip() {
+    let size = unsafe { host_log_read(0, 0, [0u8].as_mut_ptr(), 1) };
+    taken(At { back: 0, at: size.max(0) as u32 });
+}
+
 pub fn taken(p: At) {
-    if AT.0.replace(Some(p)) == Some(p) { return }
+    // never back: a sending may still have been under way when the log was switched off and on
+    if AT.0.get().is_some_and(|n| p == n || p.back > n.back || p.back == n.back && p.at < n.at) { return }
+    AT.0.set(Some(p));
     let run = (unsafe { host_log_run() } - p.back).rem_euclid(RUNS);
     unit::write(SENT, format!("{run} {}", p.at).as_bytes());
 }

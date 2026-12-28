@@ -14,7 +14,7 @@ use crate::telemetry::{hex, Telemetry};
 use crate::trip::{iso, Report};
 use crate::unit;
 
-/// Where to publish. Saved in the "ha" record as five lines: host, port, token, prefix, enabled.
+/// Where to publish. Saved in the "ha" record as six lines: host, port, token, prefix, enabled, log.
 #[derive(Clone)]
 pub struct Config {
     pub host: String,
@@ -22,6 +22,7 @@ pub struct Config {
     pub token: String,
     pub prefix: String,
     pub enabled: bool,
+    pub log: bool, // whether the app's log is sent too
 }
 
 impl Config {
@@ -38,7 +39,8 @@ impl Config {
             if p.is_empty() { "volvo" } else { p }.to_string()
         };
         let enabled = lines.next().unwrap_or("").trim() == "1";
-        Some(Config { host, port, token, prefix, enabled })
+        let log = lines.next().map_or(true, |l| l.trim() != "0"); // up to 0.9.3 there was no such line, and the log was sent
+        Some(Config { host, port, token, prefix, enabled, log })
     }
 
     /// The settings to publish with: present only when enabled and complete.
@@ -58,7 +60,8 @@ impl Config {
             [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
             _ => String::from_utf8_lossy(raw).into_owned(),
         };
-        let mut c = Config { host: String::new(), port: 8123, token: String::new(), prefix: "volvo".into(), enabled: true };
+        let mut c = Config { host: String::new(), port: 8123, token: String::new(), prefix: "volvo".into(), enabled: true, log: true };
+        let yes = |v: &str| !matches!(v.to_ascii_lowercase().as_str(), "no" | "off" | "0" | "false");
         let mut port = "";
         for line in text.lines().map(str::trim).filter(|l| !l.starts_with('#')) {
             let Some(at) = line.find(['=', ':']) else { continue };
@@ -69,7 +72,8 @@ impl Config {
                 "port" => port = value,
                 "token" => c.token = value.into(),
                 "prefix" => c.prefix = value.into(),
-                "publish" => c.enabled = !matches!(value.to_ascii_lowercase().as_str(), "no" | "off" | "0" | "false"),
+                "publish" => c.enabled = yes(value),
+                "log" => c.log = yes(value),
                 _ => {}
             }
         }
@@ -116,8 +120,8 @@ impl Config {
 
     pub fn to_record(&self) -> Vec<u8> {
         format!(
-            "{}\n{}\n{}\n{}\n{}",
-            self.host, self.port, self.token, self.prefix, if self.enabled { 1 } else { 0 }
+            "{}\n{}\n{}\n{}\n{}\n{}",
+            self.host, self.port, self.token, self.prefix, self.enabled as u8, self.log as u8
         )
         .into_bytes()
     }

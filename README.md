@@ -41,6 +41,7 @@ it is shown only once. The user has to be an administrator, as Home Assistant le
 | `port` | the port, if it is not the usual one | 443 for `https`, else 8123 |
 | `prefix` | how the names in Home Assistant begin | `volvo` |
 | `publish` | `no` to keep the settings but send nothing | `yes` |
+| `log` | `no` to send the car's values but not the app's log | `yes` |
 
 **3. Take it to the car.** Copy the file to a USB stick, at the top and not in a folder. It has to be called `CarToHa.txt`. Plug the stick in and open **Car to HA**. In full screen,
 the part *Home Assistant* then says *set up from the USB stick*.
@@ -131,6 +132,7 @@ Over the internet the connection is `https`, and the server's certificate is che
 - Tells where the car is every ten seconds while it drives, and every thirty while it stands (at home, over `http`, always every ten).
 - `sensor.volvo_log` has the app's log, in Home Assistant's history, so that no USB stick is needed to read it: new lines with each sending, and
   what was noted offline or before a crash as soon as there is a connection. It has no position, token or address. Its `text` is in UTC.
+  To send no log, switch off **Send the log too** and press **Save**. What is noted meanwhile is not sent later either. A USB stick still gets all of it.
 - The full screen has two parts that a tap opens: **Home Assistant**, with the settings and how the last sending went, and **Car data**, with
   everything the app has from the car: first what is identified, then the raw numbers.
 - Sends only what the car tells. Without the car's interface it shows no values, and sends only its log and its own state. A make-believe drive for the PC

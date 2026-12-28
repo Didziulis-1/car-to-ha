@@ -108,6 +108,12 @@ a destination for the car's navigation (it would be the first thing that this ap
   Somebody on Discord read the engine speed with it on a 3.2, from memory of another core. The addresses from there are not used: a 3.0 has another chip, and a
   wrong one can restart the unit. The file is only read as a file. The library is not loaded, and no memory is read with it.
 
+## New in 0.9.4
+
+* The log need not go to Home Assistant: the switch *Send the log too*, or `log = no` in `CarToHa.txt`. It is on unless switched off, also with the settings of an
+  older version. While it is off, the state of `sensor.volvo_log` is `off`; all else is sent as before, and the stick still gets the log. Switched on again, the
+  log is sent from there on, without what was noted meanwhile.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its

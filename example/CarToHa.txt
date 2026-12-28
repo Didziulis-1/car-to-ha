@@ -27,3 +27,6 @@ token = PUT YOUR TOKEN HERE
 
 # no: keep the settings, but send nothing yet.
 #publish = yes
+
+# no: do not send the app's log. The car's values still go out, and a USB stick still gets the log.
+#log = yes

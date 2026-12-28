@@ -36,6 +36,7 @@ export global State {
     in-out property <string> ha-token;
     in-out property <string> ha-prefix: "volvo";
     in-out property <bool> ha-enabled;
+    in-out property <bool> ha-log: true;
     in-out property <string> test;          // how the last test went, or that it was saved
     in-out property <bool> testing;
     callback test-settings();               // src/lib.rs: tries what is typed in
