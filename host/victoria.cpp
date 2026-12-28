@@ -188,6 +188,35 @@ int ihu_x_victoria_file(uint8_t *bytes, uint32_t n)
     return size;
 }
 
+/* The file of PhysicalMemory.dll, for src/find.rs. It is read as a file and never loaded: its code does not run. */
+int ihu_x_look_for(int place, uint8_t *bytes, uint32_t n)
+{
+    static const wchar_t windows[] = { '\\', 'W', 'i', 'n', 'd', 'o', 'w', 's', '\\', 0 };
+    wchar_t path[300], name[32];
+    int len = 0;
+    DWORD got = 0;
+    if (place == 0) for (; windows[len]; len++) path[len] = windows[len];
+    else {
+        if (!g_dll || !GetModuleFileNameW(g_dll, path, 260)) return -2;
+        path[259] = 0;
+        for (int i = 0; path[i]; i++) if (path[i] == '\\') len = i + 1;
+        int same = 0;                                    /* the same folder is not looked at twice */
+        while (windows[same] && same < len && (path[same] | 32) == (windows[same] | 32)) same++;
+        if (!windows[same] && same == len) return -2;
+    }
+    widen("PhysicalMemory.dll", name, 32);
+    for (int i = 0; (path[len + i] = name[i]) != 0; i++) {}
+    DWORD what = GetFileAttributesW(path);
+    if (what == 0xFFFFFFFF) return -2;
+    if (!n) ihu_log(L"[find] %s: attributes %x", path, what);
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+    if (f == INVALID_HANDLE_VALUE) { ihu_log(L"[find] it does not open: error %u", GetLastError()); return -1; }
+    int size = (int)GetFileSize(f, 0);
+    if (n && (!ReadFile(f, bytes, n, &got, 0) || got != n)) size = -1;
+    CloseHandle(f);
+    return size;
+}
+
 void *ihu_x_victoria_function(const uint16_t *name) { return g_dll ? GetProcAddressW(g_dll, (LPCWSTR)name) : 0; }
 
 void *ihu_x_victoria_object(const uint16_t *get_instance, const uint16_t *initialize)

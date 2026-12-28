@@ -102,6 +102,12 @@ a destination for the car's navigation (it would be the first thing that this ap
   read-only functions (`src/more.rs`), those that are not zero with their place.
 * The package is downloaded from a GitHub release, so that downloads are counted.
 
+## New in 0.9.3
+
+* About 20 seconds after the start the app looks whether the unit has a file `PhysicalMemory.dll`, and logs the names of its functions (`[find] ...`, `src/find.rs`).
+  Somebody on Discord read the engine speed with it on a 3.2, from memory of another core. The addresses from there are not used: a 3.0 has another chip, and a
+  wrong one can restart the unit. The file is only read as a file. The library is not loaded, and no memory is read with it.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its

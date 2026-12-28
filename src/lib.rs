@@ -13,6 +13,7 @@ slint::include_modules!();
 #[allow(dead_code)] mod sys;
 #[allow(dead_code)] mod http;
 mod car_list;
+mod find;
 mod ha;
 mod journal;
 mod late;
@@ -522,6 +523,7 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
     if let Some(line) = telemetry::watch() { log(&line) }
     more::beat(STARTED.load(Relaxed), &|s| log(s));
     settings::beat(&|s| log(s));
+    find::beat(&|s| log(s));
     test_tick();
     keep_way();
     publish_tick();

@@ -159,6 +159,11 @@ SCENES = {
     'no-position': (f'{HERE} --no-export RequestGNSSData --state 0.3,4 --exit-after 4', ['source: Car', '[car] changed', 'sensor.volvo_log HTTP', 'sensor.volvo_app HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed']),
     'more': (f'{HERE} --state 0.3,4 {OPEN_CAR} --exit-after 24', [f'{len(NAMES)} names, 3 to read', 'GetTirePressure@QVICIFCarSignal=f000f100f200f300', 'GetTirePressure@QVICIFCarSignal=f000f100f200c700',
               'GetDoorOpen@QVICIFCarSignal=01000000', 'GetIgnition@QVICIFCarStat=03000000', 'goes well', '090d100000001a0c1b01102b15060000 sats=9'], MORE),
+    # another library is looked for: only its file, so it is an error to load it
+    'find': (f'{HERE} --state 0.3,4 --exit-after 24', ['[find] \\Windows\\PhysicalMemory.dll: attributes', '3 names', '[find] ?Map@CPhysicalMemory@@QAAPAXKK@Z PM_Close PM_Open'],
+             {**MORE, 'Windows/PhysicalMemory.dll': library(['PM_Open', 'PM_Close', '?Map@CPhysicalMemory@@QAAPAXKK@Z'])}, ['does not have it', 'PhysicalMemory.dll: error']),
+    'find-damaged': (f'{HERE} --state 0.3,4 --exit-after 24', ['PhysicalMemory.dll has no list of names', '[ha] published'], {**MORE, 'Windows/PhysicalMemory.dll': b'MZ' + b'\xff' * 3000}, ['does not have it']),
+    'find-none': (f'{HERE} --state 0.3,4 --exit-after 24', ['[find] PhysicalMemory.dll: this unit does not have it', '[ha] published'], MORE, ['PhysicalMemory.dll: attributes']),
     'more-ends-it': (f'{HERE} --more-crash --state 0.3,4 --exit-after 16', ['asks GetIgnition@QVICIFCarStat'], {**MORE, 'more-tries.txt': VERSION + b' 1'}, ['goes well']),
     'more-left-out': (f'{HERE} --more-crash --state 0.3,4 --exit-after 14', ['left out', '[ha] published'], {**MORE, 'more-tries.txt': VERSION + b' 2'}, ['[more] asks']),
     'more-damaged': (f'{HERE} --state 0.3,4 --exit-after 14', ['has no list of names', '[ha] published'], {**MORE, 'Windows/QtVictoriaIF.dll': MORE['Windows/QtVictoriaIF.dll'][:0x420]}, ['asks']),

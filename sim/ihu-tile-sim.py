@@ -386,6 +386,7 @@ class TileSim(S.Sim):
 
     def LoadLibraryW(self, name, *_):
         n = self.wstr(name).lower()
+        if 'physicalmemory' in n: self.problem('PhysicalMemory.dll is not to be loaded')
         if n in self.o.without or (n == APS and not self.o.settings):
             self.last_error = 126
             return 0

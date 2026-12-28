@@ -28,7 +28,7 @@ const LONGEST: usize = 256;
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
 
 /// The names in a library file's export table, or None if it is not as expected.
-fn exports(f: &[u8]) -> Option<Vec<&str>> {
+pub fn exports(f: &[u8]) -> Option<Vec<&str>> {
     let u16at = |at: usize| Some(u16::from_le_bytes(f.get(at..at.checked_add(2)?)?.try_into().ok()?) as usize);
     let u32at = |at: usize| Some(u32::from_le_bytes(f.get(at..at.checked_add(4)?)?.try_into().ok()?) as usize);
     let pe = u32at(0x3C)?;
