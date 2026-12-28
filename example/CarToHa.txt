@@ -1,0 +1,29 @@
+# Settings for Car to HA. This is an example: the two values below are made up.
+#
+# 1. Put in your own server and token.
+# 2. Save it as CarToHa.txt at the top of a USB stick, not in a folder.
+# 3. Plug the stick into the car and open Car to HA.
+# 4. When it works, delete this file from the stick: your token is like a password.
+#
+# A line that begins with # is a remark. Do not put a remark behind a value.
+
+# The address of Home Assistant.
+#   Reached from anywhere:  https://  and its name, as in your browser
+#   At home only:           its address in numbers, such as 192.168.1.10
+#   homeassistant.local does not work: the car does not find such names.
+server = https://homeassistant.example.org
+
+# A long-lived access token of an administrator, on one line.
+# In Home Assistant: your name at the bottom left, Security, Long-lived access tokens, Create token.
+token = PUT YOUR TOKEN HERE
+
+# The lines below may be left out. Take away the # in front to use one.
+
+# The port. Without this line: 443 for https, 8123 at home.
+#port = 8123
+
+# How the names in Home Assistant begin: volvo gives sensor.volvo_speed. Only a-z, 0-9 and _
+#prefix = volvo
+
+# no: keep the settings, but send nothing yet.
+#publish = yes

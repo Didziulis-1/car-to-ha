@@ -4,3 +4,6 @@ dist/
 sdk/lib/
 __pycache__/
 *.pyc
+# it holds a token: only the example belongs here
+CarToHa*.txt
+!example/CarToHa.txt

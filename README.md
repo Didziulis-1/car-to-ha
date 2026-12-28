@@ -5,11 +5,74 @@ to [Home Assistant](https://www.home-assistant.io), over its REST API.
 
 **For the IHU 3.0.** Made from [elliotnash's Sensus HA](https://github.com/elliotnash/sensus-homeassistant), which is for the
 3.2. It is an app of its own (`0x000000E7`): both can be installed. Written in Rust with
-[Slint](https://slint.dev), running natively on the unit. **A beta: 0.7.0 has sent a short
-drive from one car; what is new since then has run in the simulator only.** The gear is not found yet.
+[Slint](https://slint.dev), running natively on the unit. **A beta, tried in one
+car with a 3.0.** The gear is not found yet.
 [What was changed](docs/ihu-3.0.md).
 
 ![the app's tile on the home screen](docs/screenshot-tile.png)
+
+## Install
+
+You need a Sensus unit with IHU 3.0 that has [Homebrew](https://github.com/aaayd/SPAppstore) on it, an internet connection in the car (the phone's
+hotspot or Bluetooth tethering will do), and Home Assistant.
+
+1. In the car, open **Homebrew** and go to **Repositories**.
+2. Press **Add repository**, type `Didziulis-1/car-to-ha` and press **Add**.
+3. Go to **Apps**, choose **Car to HA** and install it.
+
+New versions appear in Homebrew too. Now it has to know where your Home Assistant is.
+
+## Set up
+
+**1. Make a token.** In Home Assistant, press your name at the bottom left, then **Security**, and under **Long-lived access tokens** press **Create token**. Copy it at once:
+it is shown only once. The user has to be an administrator, as Home Assistant lets nobody else set states.
+
+**2. Fill in the settings file.** Download [example/CarToHa.txt](example/CarToHa.txt) (the button *Download raw file*), open it in Notepad, and put in your own server and token:
+
+    server = https://homeassistant.example.org
+    token = PUT YOUR TOKEN HERE
+
+| Line | What to put there | If left out |
+|---|---|---|
+| `server` | `https://` and the name, to reach it from anywhere. Or its address in numbers, such as `192.168.1.10`, which works on the Wi-Fi at home only. Names like `homeassistant.local` are not found | needed |
+| `token` | the token from step 1, on one line | needed |
+| `port` | the port, if it is not the usual one | 443 for `https`, else 8123 |
+| `prefix` | how the names in Home Assistant begin | `volvo` |
+| `publish` | `no` to keep the settings but send nothing | `yes` |
+
+**3. Take it to the car.** Copy the file to a USB stick, at the top and not in a folder. It has to be called `CarToHa.txt`. Plug the stick in and open **Car to HA**. In full screen,
+the part *Home Assistant* then says *set up from the USB stick*.
+
+**4. Check it.** In *Home Assistant* press **Test**: it says whether the server and the token work, and changes nothing. The tile says *published ... ago* once data has arrived.
+
+**5. Delete `CarToHa.txt` from the stick.** The app has kept the settings. The token opens all of Home Assistant, so treat it like a password: make one for the car alone, which can be
+deleted alone, and never put your own file on GitHub. While the file is on the stick, it replaces the settings each time the app is started.
+
+Without a stick: open the app in full screen, tap **Home Assistant**, type the same values, turn on **Publish to Home Assistant** and press **Save**.
+
+## Use
+
+- **Open the app once each time the unit has started.** It does not start by itself. After that you can open another app: it goes on sending in the background, though how long is not known.
+- In Home Assistant, edit a dashboard, add a card and search for `volvo`: the entities are there within a minute of the first sending. For the car on a map, add a map card with `device_tracker.volvo_gps`.
+- They have no settings page in Home Assistant, and are gone after it restarts until the car sends again: that is how its REST API works.
+- To use it for "the car is home", take a **zone** trigger with `device_tracker.volvo_gps`, not its state.
+
+## If it does not work
+
+| It says | Do this |
+|---|---|
+| `no server in it`, `no token in it` | that line is missing in `CarToHa.txt`, or empty |
+| `the token has a space or a strange character in it` | the example text is still there, or the token was cut in two. It has to be on one line |
+| `over the internet only https` | write `https://` in front of the server. `http` works at home only |
+| *the car is offline, or the server's name is wrong* | open Homebrew to see whether the car has internet, then check the name |
+| *The token works, but its user is not an administrator* | make the token as an administrator |
+| *Not set up: put CarToHa.txt on a USB stick*, with the stick in | the file is in a folder, or has another name |
+
+More about the log and its messages: [docs/ihu-3.0.md](docs/ihu-3.0.md#finding-the-gear).
+
+## Connection
+
+Over the internet the connection is `https`, and the server's certificate is checked, so one you signed yourself is refused. Plain `http` works in a home network only.
 
 ## What it does
 
@@ -38,33 +101,6 @@ drive from one car; what is new since then has run in the simulator only.** The 
 - Sends only what the car tells. Without the car's interface it shows no values, and sends only its log and its own state. A make-believe drive for the PC
   runs only if the data folder has a file `demo.txt`.
 
-## Set up
-
-1. In Home Assistant, create a **long-lived access token** (your profile → Security).
-2. Open the tile, go full screen, tap **Home Assistant** and enter the server host or IP, the port
-   (8123 by default), the token, and an entity prefix. Turn on **Publish** and press **Save**.
-   Or, without typing: make a text file `CarToHa.txt` with the lines `server = https://...` and
-   `token = ...`, put it at the top of a USB stick and open the app with it.
-3. The entities appear in Home Assistant within a few seconds; the status line shows when it last
-   published.
-
-The app has to be opened once after the unit starts (it has no background service). It goes on while
-another app is on the screen, for some minutes at least: longer was not tried.
-
-Over the internet the connection is `https`, and the server's certificate is checked; plain `http` works in a home network
-only. Home Assistant lets only an administrator set states over its REST API, so the token has to be that of an
-administrator, and opens all of Home Assistant: make one for the car alone, so that it can be deleted alone, and delete
-`CarToHa.txt` from the stick.
-
-## Install
-
-`make usb` writes a `.vbf` for a USB stick: in Homebrew, *Repositories*, *Install from USB*. Put it into a folder on the stick,
-so that the car's own software download does not offer it.
-
-`make dist && ./repo.py` writes `spappstore.json` and `packages/`. The first is a Homebrew repository; it points to the zip at a GitHub release, which
-has to be made with the one from `packages/`. With `./repo.py --here` it points to `packages/`, and needs no release. Its ID is
-`0x000000E7`, not the original's `0x000000C0`.
-
 ## Build
 
 Needs the Rust nightly in `rust-toolchain.toml` (with `rust-src`), `clang`/`lld-link`, and Python 3 with
@@ -75,10 +111,18 @@ use.
     make run        # show it in the PC simulator
     make test       # scripted simulator scenes (UI, settings, and an end-to-end publish)
     make dist       # dist/: the package and the source as zips
+    make usb        # a .vbf for a USB stick
     ./repo.py       # refresh spappstore.json + packages/ after a version bump
 
 `make test` passes a winsock loopback to the simulator so the Home Assistant publish path is exercised
 without a car or a server.
+
+To install your own build, put the `.vbf` into a folder on a USB stick, so that the car's own software download does not offer it, and choose *Repositories*,
+*Install from USB* in Homebrew.
+
+`make dist && ./repo.py` writes `spappstore.json` and `packages/`. The first is a Homebrew repository; it points to the zip at a GitHub release, which
+has to be made with the one from `packages/`. With `./repo.py --here` it points to `packages/`, and needs no release. Its ID is
+`0x000000E7`, not the original's `0x000000C0`.
 
 ## How it is built
 
