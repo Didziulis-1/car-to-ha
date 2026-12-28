@@ -66,11 +66,16 @@ run: pkg
 	$(ROOT)/sim/ihu-tile-sim.py $(PKG)/cartoha.exe --sdk $(IHU_SDK) --without qtvictoriaif.dll
 test: pkg
 	uv run --no-project --python 3.13 --with PySide6-Essentials --with pillow --with cryptography tests/run.py $(PKG) build/test
+# the trip and the calendar, on the PC itself
+trip-test: | build
+	printf 'pub fn cos(x: f64) -> f64 { x.cos() }\npub fn sqrt(x: f64) -> f64 { x.sqrt() }\n' > build/libm.rs
+	rustc --edition 2021 --crate-type rlib --crate-name libm -o build/liblibm.rlib build/libm.rs
+	rustc --edition 2021 --test --extern libm=build/liblibm.rlib -o build/trip-test tests/trip.rs && build/trip-test
 THIRD-PARTY.md: Cargo.lock licences.py ; python3 licences.py
 # the source zip holds all that a build needs besides the Rust crates, which Cargo.lock names
 SRC := car-to-ha-$(VERSION)-source
 FILES := src ui host tests icons app build.rs rustflags.py licences.py Makefile Cargo.toml Cargo.lock \
-         app.conf armv7-ihu-ce7.json rust-toolchain.toml .cargo README.md CarToHa.txt LICENSE third_party sdk tools sim docs
+         app.conf armv7-ihu-ce7.json rust-toolchain.toml .cargo README.md LICENSE third_party sdk tools sim docs
 dist: pkg
 	mkdir -p dist && rm -rf dist/$(SRC)* dist/car-to-ha-$(VERSION).zip
 	cd $(PKG) && zip -qrX $(CURDIR)/dist/car-to-ha-$(VERSION).zip .
@@ -80,4 +85,4 @@ dist: pkg
 VER ?= AA
 usb: pkg
 	mkdir -p dist && python3 $(ROOT)/tools/ihu-usb-pack.py $(PKG) dist/car-to-ha-$(VER).vbf --version $(VER)
-.PHONY: pkg run test dist usb
+.PHONY: pkg run test trip-test dist usb

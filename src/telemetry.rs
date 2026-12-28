@@ -16,7 +16,7 @@ use alloc::{format, string::String};
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering::Relaxed};
 
-use crate::{motion::Motion, telemetry::ffi::*};
+use crate::{motion::Motion, telemetry::ffi::*, trip::{self, Trip}};
 
 mod ffi {
     extern "C" {
@@ -71,6 +71,10 @@ pub struct Telemetry {
     pub speed_kmh: Option<f32>,
     pub heading_deg: Option<f32>,
     pub gear: Option<Gear>,
+    /// How far the fuel lasts. Where it is comes from Lysview's layout; to be compared with the driver display.
+    pub range_km: Option<u32>,
+    /// The driver's door is open.
+    pub door: Option<bool>,
     pub raw_car: Option<[u8; 40]>,
     pub raw_gnss: Option<[u8; 24]>,
 }
@@ -179,10 +183,10 @@ pub fn sample() -> Telemetry {
     }
 }
 
-struct Watch { motion: Motion, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
+struct Watch { motion: Motion, trip: Trip, door: Option<bool>, news: bool, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
 struct Shared(RefCell<Watch>);
 unsafe impl Sync for Shared {} // the GUI thread only
-static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
+static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), door: None, news: false, seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
 /// About a megabyte of log. It is for finding out what the bytes mean, not for ever.
 const MOST_LINES: u32 = 6000;
 
@@ -206,8 +210,15 @@ pub fn watch() -> Option<String> {
     let moved = seq != 0 && seq != w.seq;
     if moved {
         w.seq = seq;
-        if let Some((lat, lon)) = place(&g) { w.motion.fix(t, lat, lon) }
+        if let Some((lat, lon)) = place(&g) {
+            w.motion.fix(t, lat, lon);
+            let kmh = w.motion.speed(t);
+            if w.trip.fix(t, trip::utc(&g[14..20]), lat, lon, kmh) { w.news = true }
+        }
     }
+    let door = if has_extra { door(&extra) } else { None };
+    if door.is_some() && w.door.is_some() && door != w.door { w.news = true }
+    if door.is_some() { w.door = door }
     let changed = car != w.car || extra != w.extra;
     if !(moved || changed) || w.lines >= MOST_LINES { return None }
     w.lines += 1;
@@ -221,10 +232,28 @@ pub fn watch() -> Option<String> {
     Some(s)
 }
 
+/// Byte 36, in kilometres; the unit of distance is at 20, 0 for them. 750 and 710 were seen in the car on two days.
+fn range(car: &[u8; 40]) -> Option<u32> {
+    let n = i32le(&car[36..]);
+    (i32le(&car[20..]) == 0 && (1..=2000).contains(&n)).then_some(n as u32)
+}
+/// The first byte: 2 all the time, and 1 when the driver got out. 0 while nothing is known. The other doors were not seen to change yet.
+fn door(extra: &[u8; 14]) -> Option<bool> {
+    match extra[0] { 1 => Some(true), 2 => Some(false), _ => None }
+}
+
+/// The trip that is under way, or the last one.
+pub fn trip() -> trip::Report { WATCH.0.borrow().trip.report }
+pub fn set_trip(r: trip::Report) { WATCH.0.borrow_mut().trip.report = r }
+/// Once after the car has come to stand, or the driver's door has moved: worth telling before the unit goes to sleep.
+pub fn news() -> bool { core::mem::take(&mut WATCH.0.borrow_mut().news) }
+
 fn sample_live() -> Telemetry {
     let mut t = Telemetry::default();
     let mut car = [0u8; 40];
-    if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car) }
+    if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car); t.range_km = range(&car) }
+    let mut extra = [0u8; 14];
+    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.door = door(&extra) }
     let mut g = [0u8; 24];
     if unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } != 0 {
         t.position = place(&g);

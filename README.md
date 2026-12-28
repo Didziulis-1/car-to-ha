@@ -5,8 +5,8 @@ to [Home Assistant](https://www.home-assistant.io), over its REST API.
 
 **For the IHU 3.0.** Made from [elliotnash's Sensus HA](https://github.com/elliotnash/sensus-homeassistant), which is for the
 3.2. It is an app of its own (`0x000000E7`): both can be installed. Written in Rust with
-[Slint](https://slint.dev), running natively on the unit. **A beta: it has run in one car, once.** Position and the way to Home
-Assistant worked there; the gear is not found yet.
+[Slint](https://slint.dev), running natively on the unit. **A beta: 0.7.0 has sent a short
+drive from one car; what is new since then has run in the simulator only.** The gear is not found yet.
 [What was changed](docs/ihu-3.0.md).
 
 ![the app's tile on the home screen](docs/screenshot-tile.png)
@@ -19,8 +19,10 @@ Assistant worked there; the gear is not found yet.
 - Publishes to Home Assistant with a long-lived access token: GPS as a `device_tracker` (so it shows on
   the map), and speed and heading, worked out from the position, as sensors — `device_tracker.volvo_gps`,
   `sensor.volvo_speed`, `sensor.volvo_heading` (the `volvo` prefix is configurable). The gear is not sent yet.
-- **Check car**, a button: asks the car's other computers, over the unit's own network and reading only, which data they give, and
-  writes it to the USB stick. Whether a car answers is [not known yet](docs/ihu-3.0.md#check-car).
+- Also sends the range (`sensor.volvo_range`, a test until it has been compared with the driver display), the driver's door
+  (`binary_sensor.volvo_driver_door`), the trip (`sensor.volvo_trip_distance`, `sensor.volvo_trip_time`), when the car last came to
+  stand (`sensor.volvo_last_parked`), and how the app itself is doing (`sensor.volvo_app`: on the screen or hidden, its version, how
+  many sends failed in each, the longest gap). These go out when they change.
 - Sends only what the car tells. Without the car's interface it shows and sends nothing. A make-believe drive for the PC
   runs only if the data folder has a file `demo.txt`.
 
@@ -29,12 +31,13 @@ Assistant worked there; the gear is not found yet.
 1. In Home Assistant, create a **long-lived access token** (your profile → Security).
 2. Open the tile, go full screen, and under **Home Assistant** enter the server host or IP, the port
    (8123 by default), the token, and an entity prefix. Turn on **Publish** and press **Save**.
-   Or, without typing: fill in [CarToHa.txt](CarToHa.txt), put it at the top of a USB stick and open the app with it.
+   Or, without typing: make a text file `CarToHa.txt` with the lines `server = https://...` and
+   `token = ...`, put it at the top of a USB stick and open the app with it.
 3. The entities appear in Home Assistant within a few seconds; the status line shows when it last
    published.
 
-The app has to be opened once after the unit starts (it has no background service). Whether it goes on while another app
-is on the screen is not known.
+The app has to be opened once after the unit starts (it has no background service). It goes on while
+another app is on the screen, for some minutes at least: longer was not tried.
 
 Over the internet the connection is `https`, and the server's certificate is checked; plain `http` works in a home network
 only. Home Assistant lets only an administrator set states over its REST API, so the token has to be that of an
@@ -68,7 +71,7 @@ without a car or a server.
 
 - `src/` — the Rust app: `telemetry.rs` (the typed snapshot + simulator source), `sys/net.rs` (a no_std
   TCP client bound to the unit's winsock, `WS2.dll`), `http.rs` (a no_std HTTP/1.1 client), `ha.rs` (the
-  Home Assistant client), `gateway.rs` ("Check car"), `lib.rs` (the Slint side), `unit.rs` (threads and saved files).
+  Home Assistant client), `trip.rs` (the trip), `lib.rs` (the Slint side), `unit.rs` (threads and saved files).
 - `host/` — the thin C++ that Rust runs on: the Slint/Qt host and `victoria.{h,cpp}`, the only part that
   must be C++ (it drives `QtVictoriaIF`'s C++ classes and GNSS callback). Everything else is Rust.
 - `ui/` — the Slint screens. `sdk/` — the vendored OpenIHU SDK. `sim/`, `tests/` — the PC simulator.

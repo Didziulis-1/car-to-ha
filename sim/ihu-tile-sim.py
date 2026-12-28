@@ -201,8 +201,8 @@ class TileSim(S.Sim):
     def ws2_connect(self, s, addr, length, *_):
         so = self._ws2socks[s]
         ip, port = self.rd(addr + 4, 4), int.from_bytes(self.rd(addr + 2, 2), 'big')
-        if ip[:2] in (b'\xc6\x12', b'\xc6\x13'): return self.car_connect(so, ip, port)
-        self.why = self.o.net_error or (0 if self.passes(ip) else 10013)
+        if ip[:2] in (b'\xc6\x12', b'\xc6\x13'): self.problem("a connection to the car's own network")
+        self.why = (self.o.net_error if self.now() < self.o.net_error_until else 0) or (0 if self.passes(ip) else 10013)
         if not self.why and self.o.tls:
             if port != 443: self.problem(f'https to port {port}')
             c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -215,9 +215,6 @@ class TileSim(S.Sim):
         return 0xFFFFFFFF if self.why else 0
     def ws2_select(self, n, rd, wr, ex, tv, *_):          # always ready; a connection that failed is in the error set only
         so = self._ws2socks[self.r32((rd or wr) + 4)]
-        if 'car' in so and rd and not so['out'] and not so.get('ended'):
-            time.sleep(min(0.2, self.r32(tv) + self.r32(tv + 4) / 1e6))
-            return 0
         self.w32((rd or wr) if self.late_why else ex, 0)
         self.why = 0
         return 1
@@ -241,7 +238,6 @@ class TileSim(S.Sim):
         return out
     def ws2_send(self, s, buf, length, flags, *_):
         so, data = self._ws2socks[s], self.rd(buf, length)
-        if 'car' in so: self.car_send(so, data); return length
         if not so['tls']:
             so['in'] += data
             so['out'] += self.answer(so)
@@ -263,72 +259,15 @@ class TileSim(S.Sim):
         return length
     def ws2_recv(self, s, buf, length, flags, *_):
         so = self._ws2socks[s]
-        if 'car' in so: length = min(length, 5)              # in pieces, as a network may bring it
         data, so['out'] = so['out'][:length], so['out'][length:]
         self.wr(buf, data)
         return len(data)
     def ws2_closesocket(self, s, *_):
         self._ws2socks.pop(s, None)
         return 0
-    # ---- the car's own gateway, with --gateway: diagnostics over IP, written from ISO 13400-2 and ISO 14229 ----
-    GATE = b'\xc6\x12\x20\x01'
-    VALUES = {(0x1A01, 0x40CD): '0128', (0x1A01, 0x4028): '033e', (0x1A01, 0x4090): '1f80', (0x1A01, 0x40D3): '3c', (0x1801, 0x61BB): '01e240', (0x1801, 0xD903): '1068',
-              (0x1A11, 0x9843): '66', (0x1630, 0xF42F): '99', (0x1630, 0xF446): '2d', (0x1630, 0xF405): '7d', (0x1630, 0xF40C): '0c80', (0x1630, 0xF40D): '00', (0x1632, 0xDA85): 'ff00'}
-    def car_connect(self, so, ip, port):
-        gate = b'\xc6\x12\x22\x01' if self.o.gateway == 'moved' else self.GATE
-        if port != 13400: self.problem(f'port {port} of the car')
-        self.why = 10013 if self.o.firewall and ip not in self.car_rules else 10060 if not self.o.gateway or ip != gate else 0
-        print('sim: to the car', '.'.join(map(str, ip)), self.why)
-        if self.why: return 0xFFFFFFFF
-        so.update(car=True, inside=False)
-        return 0
-    def car_send(self, so, data):
-        if so.get('ended'): return
-        so['in'] += data
-        def reply(kind, body): so['out'] += struct.pack('>BBHI', 2, 0xFD, kind, len(body)) + body
-        while len(so['in']) >= 8 and not so.get('ended'):
-            v, nv, kind, n = struct.unpack('>BBHI', so['in'][:8])
-            if (v, nv) != (2, 0xFD): self.problem('not the head of the standard')
-            if len(so['in']) < 8 + n: return
-            b, so['in'] = so['in'][8:8 + n], so['in'][8 + n:]
-            mode = self.o.gateway
-            if kind == 5:
-                if b[:2] != b'\x0e\x80' or any(b[2:]) or n not in (7, 11): self.problem(f'asked to be let in with {b.hex()}')
-                print(f'sim: the car is asked to let it in, {n} bytes')
-                if mode == 'mute' or mode == 'extra' and n == 7: so['ended'] = True
-                else:
-                    so['inside'] = mode != 'refuses'
-                    reply(6, b[:2] + b'\x10\x01' + (b'\x04' if mode == 'refuses' else b'\x10') + bytes(4))
-                    reply(7, b'')
-            elif kind == 8: print('sim: still there')
-            elif kind == 0x8001:
-                to, uds = int.from_bytes(b[2:4], 'big'), b[4:]
-                print(f'sim: the car is asked {to:04x} {uds.hex()}')
-                if not so['inside']: self.problem('asked without having been let in')
-                if len(uds) != 3 or uds[0] != 0x22 or (to, int.from_bytes(uds[1:], 'big')) not in self.VALUES: self.problem('a request that is not on the list of what may be read')
-                say = lambda d: reply(0x8001, b[2:4] + b[:2] + d)
-                if mode == 'part' and to == 0x1801: reply(0x8003, b[2:4] + b[:2] + b'\x03'); continue
-                reply(0x8002, b[2:4] + b[:2] + b'\0')
-                if mode == 'asleep' or mode == 'part' and to == 0x1A11: continue
-                if mode == 'part' and to == 0x1630: say(b'\x7f\x22\x31'); continue
-                if to == 0x1A01: say(b'\x7f\x22\x78'); say(b'\x62\x12\x34\x99')       # "wait", and something late
-                say(b'\x62' + uds[1:] + bytes.fromhex(self.VALUES[to, int.from_bytes(uds[1:], 'big')]))
-                if mode == 'breaks' and to == 0x1801: so['ended'] = True
-            else: self.problem(f'a message of kind {kind:#06x} to the car')
-    def i_GetAdaptersInfo(self, buf, size, *_):
-        if not self.o.gateway: return 232
-        gate = b'198.18.34.1' if self.o.gateway == 'moved' else b'198.18.32.1'
-        nets = [(b'192.168.43.5', b'255.255.255.0', b'192.168.43.1'), (b'198.18.32.17', b'255.255.255.0', gate)]
-        if self.r32(size) < 640 * len(nets): self.w32(size, 640 * len(nets)); return 111
-        for i, (ip, mask, gw) in enumerate(nets):
-            a = bytearray(640)
-            struct.pack_into('<I', a, 0, buf + 640 * (i + 1) if i + 1 < len(nets) else 0)
-            for at, t in ((432, ip), (448, mask), (472, gw)): a[at:at + len(t)] = t
-            self.wr(buf + 640 * i, bytes(a))
-        return 0
-
     NAME = b'\xcb\x00\x71\x01', b'\xcb\x00\x71\x02'       # 203.0.113.1 and 2: what every name stands for
     def ws2_gethostbyname(self, name, *_):
+        if self.now() >= self.o.no_names: self.why = 11001; print('sim: no such name'); return 0
         at = self.alloc(8); self.wr(at, b''.join(self.NAME))
         lst = self.alloc(12); self.w32(lst, at); self.w32(lst + 4, at + 4); self.w32(lst + 8, 0)
         he = self.alloc(16); self.w32(he + 8, 2 | (4 << 16)); self.w32(he + 12, lst)
@@ -345,8 +284,8 @@ class TileSim(S.Sim):
         return 0
     def v_GetInfo_QVICIFCarSignal(self, this, out, *_):
         if this != self._vcar: self.problem('GetInfo: this and the result are swapped')
-        n, speed, gear = self.o.car_size, 33, 1 if self.now() < 3 else 3
-        self.wr(out, (struct.pack('<12xIII4xI', gear, 2, 2, speed) + b'\1' * 1000)[:n] if n > 40 else struct.pack('<12xIII4xI8x', gear, 2, 2, speed))
+        n, unit, km = self.o.car_size, *((2, 0) if self.now() < 1 else (0, 710))      # as in the car: nothing is known at first
+        self.wr(out, (struct.pack('<12xIII4xI', unit, unit, unit, 33) + b'\1' * 1000)[:n] if n > 40 else struct.pack('<12xIII4xI4xI', unit, unit, unit, 33, km))
         return out
     # more that a 3.0's might have (tests/run.py makes a file with their names)
     def v_GetTirePressure_QVICIFCarSignal(self, this, out, *_):
@@ -366,11 +305,11 @@ class TileSim(S.Sim):
         (lat, lon), (kmh, deg) = self.o.car, self.o.car_moves if self.now() >= self.o.car_starts else (0, 0)
         n, m = getattr(self, 'began', None) or max(self.now(), self.o.car_starts), kmh / 3.6
         self.began = n
-        m *= max(0, self.now() - n)
+        m *= max(0, min(self.now(), self.o.car_stops) - n)
         lat, lon = lat + m * math.cos(math.radians(deg)) / 111195, lon + m * math.sin(math.radians(deg)) / 111195 / math.cos(math.radians(lat))
         u = lambda deg: round(deg * 3_600_000) & 0xFFFFFFFF
-        self.todo.append((self.r32(self.r32(self._vcb) + 4), self._vcb, u(lon), u(lat), 0))
-    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes(range(1, 15))); return out
+        self.todo.append((self.r32(self.r32(self._vcb) + 4), self._vcb, u(lon), u(lat), 0x100D09))        # the rest as it came in the car, but for the time
+    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 0xE1, 0, 2, 0]) if self.now() >= 1 else bytes(14)); return out
     def v_GetInstance_QVICIFLocation(self, *_): return self.__dict__.setdefault('_vloc', self.alloc(16))
     def v_Initialize_QVICIFLocation(self, *_): return 0
     def v_SetOnEventCallback_QVICIFLocation(self, this, cb, *_): self._vcb = cb; return 0xABCD01      # a bool: the rest is rubbish
@@ -397,20 +336,14 @@ class TileSim(S.Sim):
         self.engines += 1
         self.w32(out, 0x7000 + self.engines)
         return 0
-    engines, car_rules, car_engine, home_engine = 0, frozenset(), 0, 0
+    engines, home_engine = 0, 0
     def f_FwpmEngineClose0(self, engine, *_):
-        if engine == self.car_engine: self.car_rules = frozenset(); print("sim: the car's rules have ended")
-        elif engine == self.home_engine: self.opened -= {3}; self.rules = set(); print("sim: the home rules have ended")
+        if engine == self.home_engine: self.opened -= {3}; self.rules = set(); print("sim: the home rules have ended")
         return 0
     def f_FwpmSubLayerAdd0(self, *_): return 0
     def f_FwpmFilterAdd0(self, engine, f, *_):
         n, conds, action = self.r32(f + 80), self.r32(f + 84), self.r32(f + 88)
         got = sorted((self.r32(conds + 28 * i + 20), self.r32(conds + 28 * i + 24)) for i in range(n))
-        if len(got) == 3 and got[1] == (2, 13400):
-            ip = got[2][1].to_bytes(4, 'big')
-            if ip[:2] != b'\xc6\x12' or got[0] != (1, 6) or action != 0x1002: self.problem(f'a rule for the car that is too wide: {got}')
-            self.car_engine, self.car_rules = engine, self.car_rules | {ip}
-            return 0
         self.home_engine = engine
         if got not in ([(1, 6), (2, 8123), (3, 0xC0A80132)], [(1, 6), (2, 443), (3, 0xCB007101)], [(1, 6), (2, 443), (3, 0xCB007102)]) or action != 0x1002 or self.r32(f + 24) != 8: self.problem(f'the rule is not for this address and port only: {got}')
         self.rules = getattr(self, 'rules', set()) | {got[2][1]}
@@ -667,7 +600,7 @@ class TileSim(S.Sim):
 
     def qt_next(self, *_):
         # w3, w4, w5, satellites, how many: what the position's callback gets beyond its first four
-        self.wr(self.uc.reg_read(S.A.UC_ARM_REG_SP), struct.pack('<5I', 0x011B0C1A, 0x15092B10, 0, 0, 9))
+        self.wr(self.uc.reg_read(S.A.UC_ARM_REG_SP), struct.pack('<5I', 0x0C1A0000, 0x2B10011B, 0x615, 0, 9))
         while True:
             self.pump()
             t = self.now()
@@ -733,7 +666,10 @@ def main():
     ap.add_argument('--car', type=lambda s: tuple(map(float, s.split(','))), metavar='LAT,LON', help='a stand-in for QtVictoriaIF.dll, with the car there')
     ap.add_argument('--car-moves', type=lambda s: tuple(map(float, s.split(','))), default=(0, 0), metavar='KMH,DEGREES')
     ap.add_argument('--car-starts', type=float, default=0, metavar='T', help='it stands until then')
-    ap.add_argument('--gateway', choices=('good', 'moved', 'extra', 'refuses', 'mute', 'part', 'asleep', 'breaks'), help="the car's own network has a gateway that does this")
+    ap.add_argument('--car-stops', type=float, default=1e9, metavar='T')
+    ap.add_argument('--door-opens', type=float, default=1e9, metavar='T', help="the driver's")
+    ap.add_argument('--no-names', type=float, default=1e9, metavar='T', help='from then on no name can be looked up')
+    ap.add_argument('--net-error-until', type=float, default=1e9, metavar='T')
     ap.add_argument('--real-net', metavar='NAME', help='https goes to this server over the real network, and nowhere else')
     ap.add_argument('--not-admin', action='store_true')
     ap.add_argument('--other-server', action='store_true')

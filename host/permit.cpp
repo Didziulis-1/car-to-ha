@@ -96,13 +96,11 @@ static const Guid CONNECT_V4 = { 0xc38d57d1, 0x05a7, 0x4c33, { 0x90, 0x4f, 0x7f,
 static const Guid PROTOCOL = { 0x3971ef2b, 0x623e, 0x4f9a, { 0x8c, 0xb1, 0x6e, 0x79, 0xb8, 0x06, 0xb9, 0xa7 } };
 static const Guid REMOTE_PORT = { 0xc35a604d, 0xd22b, 0x4e1a, { 0x91, 0xb4, 0x68, 0xf6, 0x74, 0xee, 0x67, 0x4b } };
 static const Guid REMOTE_ADDRESS = { 0xb235ae9a, 0x1d64, 0x49b8, { 0xa4, 0x4c, 0x5f, 0xf3, 0xd9, 0x09, 0x50, 0x45 } };
-static const Guid CAR = { 0x7e1fa2c4, 0x36b8, 0x4d0f, { 0x9a, 0x53, 0x48, 0x41, 0x33, 0x30, 0x01, 0xe7 } };
 static const Guid OURS = { 0x7e1fa2c4, 0x36b8, 0x4d0f, { 0x9a, 0x53, 0x48, 0x41, 0x33, 0x30, 0x00, 0xe7 } };     /* every app needs its own */
 
 static bool at_home(uint32_t ip) { return ip >> 24 == 10 || ip >> 16 == 0xC0A8 || ip >> 20 == 0xAC1; }
 
-static bool in_car(uint32_t ip) { return ip >> 17 == 0x6309; }      /* 198.18.0.0/15 */
-static HANDLE for_home, for_car;                       /* open: the rules are in force */
+static HANDLE for_home;                                /* open: the rules are in force */
 
 static DWORD (*close_it)(HANDLE);
 static void end_rules(HANDLE &engine) { if (engine && close_it) close_it(engine); engine = 0; }
@@ -147,7 +145,7 @@ static int rules(HANDLE &engine, const Guid &own, int port, const uint32_t *ips,
       e = add_rule(engine, &filter, 0, id);
     }
   }
-  ihu_log(L"[net] rules for %s addresses (%d) and port: %x (0 is good)", &engine == &for_car ? L"the car's own" : L"Home Assistant's", n, e);
+  ihu_log(L"[net] rules for Home Assistant's addresses (%d) and port: %x (0 is good)", n, e);
   if (e) end_rules(engine);
   return !e;
 }
@@ -160,39 +158,6 @@ static int rule(int port, bool tls, const uint32_t *ips, int n)
   for (int i = 0; i < n && m < 8; i++) if (ips[i] && (tls || at_home(ips[i]))) good[m++] = ips[i];
   if (!m) { ihu_log(L"[net] no rule: http is for a home network only"); return 0; }
   return rules(for_home, OURS, port, good, m);
-}
-
-/* For "Check car" (src/gateway.rs), only while it runs: the way to the car's own gateway. Home Assistant's rules stay as they are. */
-extern "C" int host_car_permit(int port, const uint32_t *ips, int n)
-{
-  if (!n) { end_rules(for_car); return 1; }
-  for (int i = 0; i < n; i++) if (!in_car(ips[i])) return 0;
-  return rules(for_car, CAR, port, ips, n);
-}
-
-/* ---- the unit's networks: GetAdaptersInfo. Offsets of IP_ADAPTER_INFO, iptypes.h, 32 bits ---- */
-
-static uint32_t dotted(const char *s)
-{
-  uint32_t ip = 0, part = 0;
-  for (int i = 0; i < 16 && s[i]; i++) if (s[i] == '.') { ip = ip << 8 | part; part = 0; } else part = part * 10 + (uint32_t)(s[i] - '0');
-  return ip << 8 | (part & 255);
-}
-extern "C" int host_networks(uint32_t *out, int most)
-{
-  static uint8_t buf[16384] __attribute__((aligned(8)));
-  DWORD (*get)(void *, DWORD *);
-  DWORD size = sizeof buf;
-  find(get, LoadLibraryW(L"iphlpapi.dll"), L"GetAdaptersInfo");
-  DWORD e = get ? get(buf, &size) : 1;
-  if (e) { ihu_log(L"[net] the unit does not tell its networks: %u", e); return -1; }
-  int n = 0;
-  for (const uint8_t *a = buf; a && n < most; a = *(const uint8_t *const *)a, n++) {
-    out[3 * n] = dotted((const char *)a + 432);
-    out[3 * n + 1] = dotted((const char *)a + 448);
-    out[3 * n + 2] = dotted((const char *)a + 472);
-  }
-  return n;
 }
 
 /* 1: done, and after two seconds a connection may be tried. 0: this way is not to be had here. No address is ever logged.

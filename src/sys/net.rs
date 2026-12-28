@@ -15,7 +15,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::size_of;
 use core::ptr;
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 mod ffi {
     extern "C" {
@@ -214,32 +214,69 @@ fn wait(s: u32, for_write: bool, timeout_ms: u32) -> Result<(), NetError> {
     Ok(())
 }
 
+/// Whose addresses these are: a checksum of the name. 0 none.
+static WHOSE: AtomicU32 = AtomicU32::new(0);
+/// The last look-up of a name failed, as it does in a car whose way to the internet has just come back.
+static NAMELESS: AtomicBool = AtomicBool::new(false);
+
+fn whose(host: &str) -> u32 { crate::unit::checksum([host.as_bytes(), &[]]).max(1) }
+/// The addresses as bytes, to be kept for the next start.
+pub fn remembered() -> Vec<u8> {
+    if WHOSE.load(Relaxed) == 0 { return Vec::new() }
+    core::iter::once(WHOSE.load(Relaxed)).chain(addresses()).flat_map(u32::to_le_bytes).collect()
+}
+pub fn remember(raw: &[u8]) {
+    if raw.len() != 4 * (MOST + 1) { return }
+    let at = |i: usize| u32::from_le_bytes([raw[4 * i], raw[4 * i + 1], raw[4 * i + 2], raw[4 * i + 3]]);
+    WHOSE.store(at(0), Relaxed);
+    for (i, a) in ADDRESSES.iter().enumerate() { a.store(at(i + 1), Relaxed) }
+}
+
 /// Connect to host:port, resolving a name if needed. Runs on a worker thread only.
-pub fn connect(host: &str, port: u16, timeout_ms: u32) -> Result<Tcp, NetError> {
+/// `proves_itself`: the server has to show a certificate for its name. Only then may an address from before be used when the
+/// name cannot be looked up: whoever has that address now cannot pass for the server.
+pub fn connect(host: &str, port: u16, proves_itself: bool, timeout_ms: u32) -> Result<Tcp, NetError> {
     if !startup() {
         return Err(NetError::Startup);
     }
-    let ips = resolve(host)?;
-    for (i, a) in ADDRESSES.iter().enumerate() {
-        a.store(ips.get(i).map_or(0, |ip| u32::from_be_bytes(*ip)), Relaxed);
+    let known: Vec<[u8; 4]> = if proves_itself && WHOSE.load(Relaxed) == whose(host) {
+        addresses().into_iter().filter(|a| *a != 0).map(u32::to_be_bytes).collect()
+    } else { Vec::new() };
+    // a look-up that fails takes over ten seconds in a car, so after one the known address comes first
+    let first = !known.is_empty() && NAMELESS.load(Relaxed);
+    if first {
+        match connect_any(&known, port, timeout_ms) {
+            Err(e) if e != NetError::Connect(10013) => {}
+            r => return r,
+        }
     }
+    match resolve(host) {
+        Ok(ips) => {
+            NAMELESS.store(false, Relaxed);
+            WHOSE.store(whose(host), Relaxed);
+            for (i, a) in ADDRESSES.iter().enumerate() {
+                a.store(ips.get(i).map_or(0, |ip| u32::from_be_bytes(*ip)), Relaxed);
+            }
+            connect_any(&ips, port, timeout_ms)
+        }
+        Err(e) => {
+            NAMELESS.store(true, Relaxed);
+            if first || known.is_empty() { return Err(e) }
+            connect_any(&known, port, timeout_ms)
+        }
+    }
+}
+
+fn connect_any(ips: &[[u8; 4]], port: u16, timeout_ms: u32) -> Result<Tcp, NetError> {
     let mut failed = NetError::NoAddress;
     for ip in ips {
-        match connect_to(ip, port, timeout_ms) {
+        match connect_to(*ip, port, timeout_ms) {
             Ok(tcp) => return Ok(tcp),
             // the firewall may let only some of them through: its refusal is the one to tell about
             Err(e) => if failed != NetError::Connect(10013) { failed = e },
         }
     }
     Err(failed)
-}
-
-/// To this address, first byte first, and past the list of `addresses`, which is Home Assistant's.
-pub fn connect_ip(ip: [u8; 4], port: u16, timeout_ms: u32) -> Result<Tcp, NetError> {
-    if !startup() {
-        return Err(NetError::Startup);
-    }
-    connect_to(ip, port, timeout_ms)
 }
 
 fn connect_to(ip: [u8; 4], port: u16, timeout_ms: u32) -> Result<Tcp, NetError> {

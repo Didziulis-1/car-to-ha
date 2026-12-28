@@ -38,38 +38,40 @@ original's was a guess, marked as one. No code of theirs is used here. The firew
 * The number at 28, taken for the speed, was 33 and now and then 256 in a car that stood. The one at 12, taken for the gear, was 0.
 * The log ended when another app was opened: this one seems to be stopped then.
 
-## Check car
+0.7.0, in the same car, 28 December 2026:
 
-The button asks whether the car's other computers can be read from the head unit, with nothing plugged in. It has been tried with
-a stand-in only: **whether a car answers is not known.** Press it with the ignition on and the car parked; it takes up to a minute.
+* A drive of 1.2 km came to Home Assistant whole, a position every 30 seconds, with speeds that fit. The car was online by the
+  phone's Bluetooth tethering.
+* There was a gap of four minutes before it. The app had been started anew in it, and could not look up the server's name (11001).
+  Hence 0.8.0 remembers the address, and tries again after five seconds.
+* Two sends that the log calls failed (`Timeout`) had arrived: only the answer was lost.
+* Of the 14 bytes, the first was 2, and 1 as the driver got out. The last four of the 40 were 750, and 710 the day before: the range.
+* The number at 28 goes back and forth between 33 and 256, so it is of no use. The other read-only functions gave zeros, but for
+  `GetDriverDistraction`, whose numbers change and are not understood.
+* "Check car", a button of 0.7.0 that asked the car's own network for data by diagnostics over IP: the gateway takes the connection and
+  closes it without a word. The button is gone, and the app asks nothing of that network.
 
-* It makes one connection to the car's connectivity module, port 13400, by the public standard for diagnostics over IP (ISO 13400-2).
-  The module's address is the gateway of the unit's own 198.18.x.x network, or `198.18.32.1`. Nothing else is asked, nor the Wi-Fi.
-* If it is let in, it asks 13 questions of the kind "read data by identifier" (ISO 14229, 0x22): battery, odometer, distance since
-  service, cabin and outside temperature, fuel, coolant, engine speed, speed, gear number. The list is in `src/gateway.rs`, and no
-  other kind of request is in the program: it cannot clear codes, change settings or start anything. The VIN is not asked for.
-* If the gateway refuses, that is the end of it: it is not asked in other ways to open up.
-* It does not begin when the position says that the car moves, and stops when it starts to. Without a position it cannot know.
-* If the unit's firewall refuses, a rule is added for this one address and port, and ends with the check.
-* The result is on the screen, in the log as `[gate]`, and on the stick as `CarToHa-check.txt`, with the raw answers. The odometer
-  is in it. Nothing of it is sent to Home Assistant yet.
+## What 0.8.0 works out
 
-If a warning comes up in the car, do not use it again. That the car can be asked in this way is an idea seen in aaayd's OpenIHU
-Diagnostics; none of its code is used here. The identifiers of Volvo's own are from the [OBDb](https://github.com/OBDb).
+* **Trip**: begins at 8 km/h, is added up in steps of eight metres or more, and ends when the car has stood for 20 seconds. After a pause of up
+  to ten minutes it goes on, also if the app was started anew. Kept are metres, seconds and times, never a place.
+* **Last parked**: the time of the last movement, sent within some seconds after the car has stood for 20. A long red light looks the same until the car goes on.
+* **An address from before** is used only with https: whoever has it now would have to show the server's certificate.
 
 ## Finding the gear
 
 Parked, with a USB stick plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its
 address in numbers, such as `192.168.1.10`: names like `homeassistant.local` are not found.
 
-Fill in [CarToHa.txt](../CarToHa.txt) on a PC and put it at the top of the stick, not into a folder. Delete it from the stick
+Write `CarToHa.txt` on a PC, with the lines `server = https://...` and `token = ...`, and put it at the top of the stick, not into a folder. Delete it from the stick
 after the test: the token in it is like a password. While it is there, it replaces what was entered by hand at each start.
 
 1. Open the app. The card *Home Assistant* says whether it was set up from the stick. *Full screen* says where the readings come from.
    The button *Test* tries the server and the token that stand there, and says what is wrong. It changes nothing in Home Assistant.
 2. With a foot on the brake, stay for ten seconds each in P, R, N and D.
 3. Wait half a minute. The log is copied to the stick as `CarToHa.log`, every ten seconds in the first five minutes, and that
-   of the run before as `CarToHa-before.log`.
+   of the run before as `CarToHa-before.log`. The three runs before that follow within a minute, as `CarToHa-before2.log` to `4`.
+   Each line begins with the time by the unit's clock, in UTC.
 
 | In the log | means |
 |---|---|
@@ -78,7 +80,6 @@ after the test: the token in it is like a password. While it is there, it replac
 | `[car] changed car=... extra=...` | the raw bytes, each time they change. Those that change with the lever are the gear |
 | `[car] fix=... kmh=... deg=...` | what comes with each position, and the speed and heading worked out from it |
 | `[more] ...=...` | what the car's other read-only functions give, each time it changes (`src/more.rs`) |
-| `[gate] ...` | what "Check car" has found |
 | `[ui] stood still for ... ms` | the app was held, as when another one is open |
 | `[car] asked for the position: 1 1`, `position` | the position works |
 | `Connect(10013)` | the unit's firewall refused. `way 1` to `way 3` say what was tried then |

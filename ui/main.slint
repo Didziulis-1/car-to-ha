@@ -59,13 +59,14 @@ component Secret inherits Rectangle {
             accepted => { self.clear-focus(); }
         }
         if root.shown: Rectangle {
+            height: max(36px, whole.preferred-height) + 20px;      // said here: the page does not ask a wrapped text how high it is
             border-width: 1px;
             border-color: Theme.dim;
             border-radius: 4px;
             VerticalLayout {
                 padding: 10px;
                 padding-right: 56px;
-                Text { min-height: 36px; text: root.text; color: Theme.text; font-size: 14px; wrap: char-wrap; vertical-alignment: center; }
+                whole := Text { text: root.text; color: Theme.text; font-size: 14px; wrap: char-wrap; vertical-alignment: center; }
             }
         }
     }
@@ -113,7 +114,7 @@ export component Main inherits Window {
         alignment: center;
         HorizontalLayout {
             alignment: space-around;
-            Readout { label: "Gear"; value: State.gear; }
+            Readout { label: "Range"; value: State.range; }
             Readout { label: "Speed"; value: State.speed; }
             Readout { label: "Heading"; value: State.heading; }
         }
@@ -132,12 +133,6 @@ export component Main inherits Window {
             }
             self.viewport-y = min(0px, max(self.viewport-y, self.visible-height - self.viewport-height));
         }
-        // what "Check car" says stands at the end of the page: go there when it is new
-        property <string> check: State.check;
-        property <bool> to-end;
-        function follow() { if self.to-end && !Keys.open { self.viewport-y = min(0px, self.visible-height - self.viewport-height); } }
-        changed check => { self.to-end = State.check != ""; self.follow(); }
-        changed viewport-height => { self.follow(); if !State.checking { self.to-end = false; } }
         changed keyboard => { self.settle(); }
         changed bottom => { self.settle(); }
         y: 0;
@@ -149,12 +144,12 @@ export component Main inherits Window {
             spacing: 10px;
             alignment: start;
             Card {
-                title: State.source;
+                title: State.source + " – Car to HA " + root.version;
                 VerticalLayout {
                     spacing: 10px;
                     HorizontalLayout {
                         spacing: 12px;
-                        Readout { horizontal-stretch: 1; label: "Gear"; value: State.gear; }
+                        Readout { horizontal-stretch: 1; label: "Range"; value: State.range; }
                         Readout { horizontal-stretch: 1; label: "Speed"; value: State.speed; }
                         Readout { horizontal-stretch: 1; label: "Heading"; value: State.heading; }
                     }
@@ -191,17 +186,13 @@ export component Main inherits Window {
                 }
             }
             Card {
-                VerticalLayout {
-                    spacing: 8px;
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { horizontal-stretch: 1; text: "Which data does the car give? Parked only. It reads, and changes nothing"; color: Theme.text; font-size: 13px; wrap: word-wrap; vertical-alignment: center; }
-                        Button { text: "Check car"; enabled: !State.checking; clicked => { State.check-car(); } }
-                    }
-                    if State.check != "": Text { text: State.check != "" ? State.check : State.signs; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    Readout { horizontal-stretch: 1; label: "Trip, or the last one"; value: State.trip; value-size: 17px; }
+                    Readout { horizontal-stretch: 1; label: "Driving time"; value: State.trip-time; value-size: 17px; }
+                    Readout { horizontal-stretch: 1; label: "Driver's door"; value: State.door != "" ? State.door : State.signs; value-size: 17px; }
                 }
             }
-            Text { text: "Car to HA " + root.version + " — reports vehicle telemetry to Home Assistant."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
         }
     }
     if root.full && Keys.open: Keyboard { y: root.height - self.height; width: 100%; }

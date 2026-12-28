@@ -10,6 +10,7 @@ use alloc::vec::Vec;
 
 use crate::http;
 use crate::telemetry::Telemetry;
+use crate::trip::{iso, Report};
 use crate::unit;
 
 /// Where to publish. Saved in the "ha" record as five lines: host, port, token, prefix, enabled.
@@ -121,8 +122,40 @@ impl Config {
     }
 }
 
+/// How the app itself is doing, so that a drive can be looked at from home.
+#[derive(Clone, Default)]
+pub struct Health { pub shown: bool, pub failed_shown: u32, pub failed_hidden: u32, pub last_failure: String, pub longest_gap_s: u32 }
+
+/// An entity that is sent only when it has changed, and now and then anyhow, as Home Assistant forgets it when it restarts.
+#[derive(Clone)]
+pub struct Item { pub entity: String, pub json: String }
+
+pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec<Item> {
+    let mut all = Vec::new();
+    let mut add = |kind: &str, name: &str, state: String, attributes: String| all.push(Item {
+        entity: format!("{kind}.{}_{name}", cfg.prefix), json: format!("{{\"state\":{state},\"attributes\":{{{attributes}}}}}"),
+    });
+    if let Some(km) = t.range_km {
+        add("sensor", "range", format!("{km}"), "\"unit_of_measurement\":\"km\",\"device_class\":\"distance\",\"icon\":\"mdi:gas-station\",\"friendly_name\":\"Range (test)\"".into());
+    }
+    if let Some(open) = t.door {
+        add("binary_sensor", "driver_door", format!("\"{}\"", if open { "on" } else { "off" }), "\"device_class\":\"door\",\"friendly_name\":\"Driver's door\"".into());
+    }
+    if trip.moved != 0 {
+        add("sensor", "trip_distance", format!("{:.1}", trip.metres / 1000.0), "\"unit_of_measurement\":\"km\",\"device_class\":\"distance\",\"icon\":\"mdi:map-marker-distance\",\"friendly_name\":\"Trip distance\"".into());
+        add("sensor", "trip_time", format!("{:.0}", trip.seconds / 60.0), "\"unit_of_measurement\":\"min\",\"device_class\":\"duration\",\"icon\":\"mdi:timer-outline\",\"friendly_name\":\"Trip driving time\"".into());
+    }
+    if trip.parked != 0 {
+        add("sensor", "last_parked", format!("\"{}\"", iso(trip.parked)), "\"device_class\":\"timestamp\",\"icon\":\"mdi:parking\",\"friendly_name\":\"Last parked\"".into());
+    }
+    add("sensor", "app", format!("\"{}\"", if health.shown { "on screen" } else { "hidden" }), format!(
+        "\"version\":\"{}\",\"failed_on_screen\":{},\"failed_hidden\":{},\"last_failure\":\"{}\",\"longest_gap_s\":{},\"icon\":\"mdi:car-connected\",\"friendly_name\":\"Car to HA\"",
+        env!("CARGO_PKG_VERSION"), health.failed_shown, health.failed_hidden, health.last_failure, health.longest_gap_s));
+    all
+}
+
 /// Publish one snapshot, only what the car told. Returns the first error, so the caller can show the link state.
-pub fn publish(cfg: &Config, t: &Telemetry) -> Result<(), http::Error> {
+pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item]) -> Result<(), http::Error> {
     let (host, tls) = cfg.server();
     let c = &mut http::Client::new(host, cfg.port, tls, 8000);
     if let Some((lat, lon)) = t.position {
@@ -145,6 +178,7 @@ pub fn publish(cfg: &Config, t: &Telemetry) -> Result<(), http::Error> {
     if let Some(g) = t.gear {
         sensor(c, cfg, "gear", &format!("\"{}\"", g.label()), "\"icon\":\"mdi:car-shift-pattern\",\"friendly_name\":\"Gear\"")?;
     }
+    for i in items { post(c, cfg, &i.entity, &i.json)? }
     Ok(())
 }
 

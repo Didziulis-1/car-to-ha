@@ -12,10 +12,10 @@ slint::include_modules!();
 #[allow(dead_code)] mod telemetry;
 #[allow(dead_code)] mod sys;
 #[allow(dead_code)] mod http;
-mod gateway;
 mod ha;
 mod more;
 mod motion;
+mod trip;
 
 const SCALE: f32 = 1.4; // as in build.rs
 
@@ -28,8 +28,6 @@ extern "C" {
     fn host_fail() -> !;
     fn host_permit(way: i32, host: *const u8, port: i32, tls: i32, ips: *const u32, n: i32) -> i32;
     fn host_permit_release();
-    fn host_car_permit(port: i32, ips: *const u32, n: i32) -> i32;
-    fn host_copy_logs() -> i32;
 }
 
 struct Heap;
@@ -72,6 +70,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 static HA_CONFIGURED: AtomicU8 = AtomicU8::new(0);  // 0 not set up, 1 off, 2 publishing
 static HA_PUBLISH: AtomicU8 = AtomicU8::new(0);     // 0 idle, 1 connecting, 2 ok, 3 failed
 static HA_WHEN: AtomicU32 = AtomicU32::new(0);      // tick of the last good publish
+static HA_FAILS: AtomicU32 = AtomicU32::new(0);     // one after the other, since the last good publish
 static HA_WHY: AtomicU32 = AtomicU32::new(0);       // of the last failure: an HTTP status, or an error number of the network
 
 fn refresh_configured() {
@@ -129,7 +128,7 @@ fn heading_text(deg: f32) -> String {
 
 fn source_text() -> &'static str {
     match telemetry::source() {
-        telemetry::Source::Car => "From the car. Which signal is the gear is not known yet",
+        telemetry::Source::Car => "From the car",
         telemetry::Source::Demo => "Demo, not from the car",
         telemetry::Source::HeldBack => "Not reading the car: the app ended twice while it did. The next start tries again",
         telemetry::Source::Nothing => "This car gives the app no data",
@@ -141,6 +140,8 @@ fn use_settings(cfg: &ha::Config) {
     unit::save("ha", &cfg.to_record());
     refresh_configured();
     HA_PUBLISH.store(0, Relaxed);
+    HA_FAILS.store(0, Relaxed);
+    TOLD.0.borrow_mut().sent.clear();
     forget_permit();
 }
 
@@ -224,8 +225,6 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
     });
     let weak = ui.as_weak();
     ui.global::<State>().on_test_settings(move || if let Some(ui) = weak.upgrade() { begin_test(&ui) });
-    let weak = ui.as_weak();
-    ui.global::<State>().on_check_car(move || if let Some(ui) = weak.upgrade() { begin_check(&ui) });
     let w = window.clone();
     ui.global::<Keys>().on_press(move |text| {
         w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
@@ -234,6 +233,8 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
     ui.show().unwrap();
     window.dispatch_event(WindowEvent::WindowActiveChanged(true));
     *APP.0.borrow_mut() = Some(Rc::new(App { window, ui, speed: Default::default(), touch: Cell::new(Touch::None) }));
+    if let Some(raw) = unit::load("address") { sys::net::remember(&raw) }
+    if let Some(r) = unit::load("trip").and_then(|raw| trip::Report::from_record(&raw)) { telemetry::set_trip(r) }
     log(&format!("[tele] source: {:?}", telemetry::init()));
     log("[ui] ready");
 }
@@ -370,89 +371,42 @@ fn end_test(text: &str, tested: &ha::Config) {
     s.set_test(if !now { "".into() } else if text.starts_with("It works") && !saved { format!("{text}. Now press Save").into() } else { text.into() });
 }
 
-/* ---- the button "Check car": src/gateway.rs ---- */
+/* ---- what is sent only when it has changed ---- */
 
-struct Check { after: u32, permitted: bool, running: Option<unit::Task> }
-struct Checks(RefCell<Option<Check>>);
-unsafe impl Sync for Checks {} // the GUI thread only
-static CHECK: Checks = Checks(RefCell::new(None));
+struct Sent { sum: u32, when: u32, entity: String }
+struct ToHa { sent: Vec<Sent>, health: ha::Health }
+struct Told(RefCell<ToHa>);
+unsafe impl Sync for Told {} // the GUI thread only
+static TOLD: Told = Told(RefCell::new(ToHa { sent: Vec::new(), health: ha::Health { shown: false, failed_shown: 0, failed_hidden: 0, last_failure: String::new(), longest_gap_s: 0 } }));
+const AGAIN_MS: u32 = 600_000;
 
-/// Worked out from the position. A standing car's jumps by a metre or two do not count.
-fn moving() -> bool { telemetry::sample().speed_kmh.is_some_and(|v| v >= 5.0) }
-
-fn begin_check(ui: &Main) {
-    let s = ui.global::<State>();
-    if CHECK.0.borrow().is_some() { return }
-    if moving() { s.set_check("Not checked: the car is moving. Park first".into()); log("[gate] not while the car moves"); return }
-    log("[gate] checking");
-    s.set_checking(true);
-    s.set_check("Asking the car…".into());
-    *CHECK.0.borrow_mut() = Some(Check { after: now(), permitted: false, running: None });
+fn is_new(i: &ha::Item) -> bool {
+    let sum = unit::checksum([i.json.as_bytes(), &[]]);
+    !TOLD.0.borrow().sent.iter().any(|s| s.entity == i.entity && s.sum == sum && now().wrapping_sub(s.when) < AGAIN_MS)
 }
-
-fn check_tick() {
-    let permitted = {
-        let c = CHECK.0.borrow();
-        let Some(c) = c.as_ref() else { return };
-        if let Some(task) = &c.running { if moving() { task.stop() } return }
-        if BUSY.load(Relaxed) || now().wrapping_sub(c.after) >= 1 << 31 { return }
-        c.permitted
-    };
-    if moving() { end_check("Not checked: the car is moving. Park first"); return }
-    BUSY.store(true, Relaxed);
-    let t = now();
-    let (to, networks) = gateway::places();
-    let ask = to.clone();
-    let task = unit::background(move |line| gateway::check(line, &ask, &networks), move |news| {
-        let r = match news {
-            unit::News::Progress(n) => {
-                if let Some(a) = app() { a.ui.global::<State>().set_check(format!("The car lets the app in. Question {n} of {}…", gateway::QUESTIONS).into()) }
-                return;
-            }
-            unit::News::Done(r) => r,
-        };
-        BUSY.store(false, Relaxed);
-        if matches!(r.outcome, gateway::Outcome::None(10013)) && !permitted {
-            log("[gate] the unit's firewall refuses");
-            if unsafe { host_car_permit(gateway::PORT as i32, to.as_ptr(), to.len() as i32) } == 1 {
-                *CHECK.0.borrow_mut() = Some(Check { after: now().wrapping_add(2500), permitted: true, running: None });
-                return;
-            }
-        }
-        for l in r.text.lines().filter(|l| !l.is_empty()) { log(&format!("[gate] {l}")) }
-        log(&format!("[gate] done after {} ms", now().wrapping_sub(t)));
-        let mut text = match r.outcome {
-            gateway::Outcome::In { values, answered: 0 } if values.is_empty() => "The car lets the app in, but none of its computers answered. Is the ignition on?".into(),
-            gateway::Outcome::In { values, answered } => {
-                let list = if values.is_empty() { String::new() } else { format!(": {}", values.join(", ")) };
-                format!("It works: {answered} of {} questions answered, {} values{list}", gateway::QUESTIONS, values.len())
-            }
-            gateway::Outcome::Refused(code) => format!("The car's gateway is there, but does not let the app in (code {code:#04x})"),
-            gateway::Outcome::Mute => "The car's gateway is there, but gives no answer that is understood".into(),
-            gateway::Outcome::None(10013) => "The unit does not let the app onto the car's network (10013)".into(),
-            gateway::Outcome::None(n) => format!("The car's gateway does not answer ({n}), so there is no data to be had in this way"),
-            gateway::Outcome::Stopped => "Stopped: the car is moving. Park first".into(),
-        };
-        let kept = unit::write("car-check.txt", r.text.as_bytes());
-        text.push_str(if kept && unsafe { host_copy_logs() } > 0 { ".\nThe result is on the USB stick: CarToHa-check.txt" } else { ".\nNo USB stick: put one in, and wait a minute for the result" });
-        end_check(&text);
-    });
-    match task {
-        Some(task) => if let Some(c) = CHECK.0.borrow_mut().as_mut() { c.running = Some(task) },
-        None => { BUSY.store(false, Relaxed); end_check("Not checked: the unit has no room for it now") }
+fn have_sent(items: &[ha::Item]) {
+    let sent = &mut TOLD.0.borrow_mut().sent;
+    for i in items {
+        sent.retain(|s| s.entity != i.entity);
+        sent.push(Sent { sum: unit::checksum([i.json.as_bytes(), &[]]), when: now(), entity: i.entity.clone() });
     }
 }
 
-fn end_check(text: &str) {
-    unsafe { host_car_permit(gateway::PORT as i32, core::ptr::null(), 0) };
-    CHECK.0.borrow_mut().take();
-    log(&format!("[gate] shown: {}", text.replace('\n', " ")));
-    if let Some(a) = app() {
-        let s = a.ui.global::<State>();
-        s.set_check(text.into());
-        s.set_checking(false);
+/// Small things to find again after a restart: the trip, and the server's address. Each only when it has changed.
+fn keep() {
+    struct Last(RefCell<[u32; 2]>);
+    unsafe impl Sync for Last {} // the GUI thread only
+    static LAST: Last = Last(RefCell::new([0; 2]));
+    let trip = telemetry::trip();
+    let records = [("trip", if trip.moved == 0 { Vec::new() } else { trip.to_record().into_bytes() }), ("address", sys::net::remembered())];
+    for (i, (name, raw)) in records.iter().enumerate() {
+        let sum = unit::checksum([raw, &[]]);
+        if !raw.is_empty() && core::mem::replace(&mut LAST.0.borrow_mut()[i], sum) != sum { unit::save(name, raw); }
     }
 }
+
+/// After a lost connection, and after news such as the car having been parked.
+const AGAIN_SOON_MS: u32 = 5000;
 
 /// Publishes the telemetry to Home Assistant on a cadence, from a worker thread (the network
 /// blocks). Does nothing until the app is set up (no "ha" config). Runs even while the tile is
@@ -460,29 +414,51 @@ fn end_check(text: &str) {
 fn publish_tick() {
     static LAST: AtomicU32 = AtomicU32::new(0);
     static EVERY: AtomicU32 = AtomicU32::new(10_000);
+    static SOON: AtomicBool = AtomicBool::new(false);
     let t = now();
-    if LAST.load(Relaxed) != 0 && t.wrapping_sub(LAST.load(Relaxed)) < EVERY.load(Relaxed) { return }
+    if telemetry::news() { SOON.store(true, Relaxed) }
+    let wait = if SOON.load(Relaxed) { AGAIN_SOON_MS } else { EVERY.load(Relaxed) };
+    if LAST.load(Relaxed) != 0 && t.wrapping_sub(LAST.load(Relaxed)) < wait { return }
     if BUSY.load(Relaxed) { return }
     let Some(cfg) = ha::Config::active() else { return };
     let every = if cfg.server().1 { 30_000 } else { 10_000 }; // out on the internet it is somebody's data plan
     EVERY.store(every, Relaxed);
     let snap = telemetry::sample();
     LAST.store(t.max(1), Relaxed);
+    SOON.store(false, Relaxed);
+    keep();
     if snap.is_empty() { HA_PUBLISH.store(4, Relaxed); return }
     BUSY.store(true, Relaxed);
     HA_PUBLISH.store(1, Relaxed);
     let asked = cfg.clone();
+    let items: Vec<ha::Item> = ha::items(&cfg, &snap, &telemetry::trip(), &TOLD.0.borrow().health).into_iter().filter(is_new).collect();
+    let sending = items.clone();
     log("[ha] sending");
-    let started = unit::background(move |_| ha::publish(&cfg, &snap), move |news| {
+    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending), move |news| {
         if let unit::News::Done(r) = news {
             BUSY.store(false, Relaxed);
             match r {
-                Ok(()) => { HA_PUBLISH.store(2, Relaxed); HA_WHEN.store(now(), Relaxed); WAY_WORKED.store(true, Relaxed); WAY_ROUNDS.store(0, Relaxed); log(&format!("[ha] published after {} ms", now().wrapping_sub(t))); }
+                Ok(()) => {
+                    let last = HA_WHEN.load(Relaxed);
+                    if last != 0 { let h = &mut TOLD.0.borrow_mut().health; h.longest_gap_s = h.longest_gap_s.max(now().wrapping_sub(last) / 1000) }
+                    HA_FAILS.store(0, Relaxed);
+                    if same_server(&asked) { have_sent(&items) }
+                    HA_PUBLISH.store(2, Relaxed); HA_WHEN.store(now().max(1), Relaxed); WAY_WORKED.store(true, Relaxed); WAY_ROUNDS.store(0, Relaxed); log(&format!("[ha] published after {} ms", now().wrapping_sub(t)));
+                }
                 Err(e) => {
                     HA_WHY.store(why(&e), Relaxed);
                     HA_PUBLISH.store(3, Relaxed); log(&format!("[ha] publish failed: {e:?} after {} ms", now().wrapping_sub(t)));
+                    {
+                        let h = &mut TOLD.0.borrow_mut().health;
+                        if h.shown { h.failed_shown += 1 } else { h.failed_hidden += 1 }
+                        h.last_failure = format!("{e:?}");
+                    }
+                    let fails = HA_FAILS.fetch_add(1, Relaxed);
+                    let lost = matches!(e, http::Error::Net(_) | http::Error::BadResponse);
                     // sooner than after ten seconds, but not before the unit has had two to open the way
-                    if HA_WHY.load(Relaxed) == 10013 && ask_permit(&asked) { LAST.store(now().wrapping_sub(every - 3000).max(1), Relaxed) }
+                    if HA_WHY.load(Relaxed) == 10013 { if ask_permit(&asked) { LAST.store(now().wrapping_sub(every - 3000).max(1), Relaxed) } }
+                    // a connection that was lost is mostly back soon. Not for ever: a server that is away need not be asked so often
+                    else if lost && fails < 20 { LAST.store(now().wrapping_sub(every - AGAIN_SOON_MS).max(1), Relaxed) }
                 }
             }
         }
@@ -502,14 +478,14 @@ fn publish_tick() {
     if let Some(line) = telemetry::watch() { log(&line) }
     more::beat(STARTED.load(Relaxed), &|s| log(s));
     test_tick();
-    check_tick();
     publish_tick();
     unit::poll()
 }
-#[no_mangle] pub extern "C" fn app_hidden() { unit::flush() }
+#[no_mangle] pub extern "C" fn app_hidden() { TOLD.0.borrow_mut().health.shown = false; unit::flush() }
 
 /// Moves timers and animations on.
 #[no_mangle] pub extern "C" fn app_tick() {
+    TOLD.0.borrow_mut().health.shown = true;
     let Some(a) = app() else { return };
     // the keyboard moves the page, so it waits until the finger is off the screen
     let (keys, focused) = (a.ui.global::<Keys>(), a.ui.get_typing());
@@ -525,7 +501,11 @@ fn publish_tick() {
             let snap = telemetry::sample();
             let st = a.ui.global::<State>();
             st.set_source(source_text().into());
-            st.set_gear(snap.gear.map_or("—", |g| g.label()).into());
+            st.set_range(snap.range_km.map_or("—".into(), |v| format!("{v} km").into()));
+            let trip = telemetry::trip();
+            st.set_trip(if trip.moved == 0 { "—".into() } else { format!("{:.1} km", trip.metres / 1000.0).into() });
+            st.set_trip_time(if trip.moved == 0 { "—".into() } else { format!("{:.0} min", trip.seconds / 60.0).into() });
+            st.set_door(snap.door.map_or("—", |open| if open { "Open" } else { "Shut" }).into());
             st.set_speed(snap.speed_kmh.map_or("—".into(), |v| format!("{v:.0} km/h").into()));
             st.set_heading(snap.heading_deg.map_or("—".into(), |v| heading_text(v).into()));
             st.set_coords(snap.position.map_or("no fix".into(), |(lat, lon)| format!("{lat:.5}, {lon:.5}").into()));

@@ -52,7 +52,7 @@ impl Drop for Conn {
 }
 impl Conn {
     fn open(host: &str, port: u16, tls: bool, timeout_ms: u32) -> Result<Conn, Error> {
-        let tcp = net::connect(host, port, timeout_ms).map_err(Error::Net)?;
+        let tcp = net::connect(host, port, tls, timeout_ms).map_err(Error::Net)?;
         let mut c = Conn { tls: ptr::null_mut(), wire: Box::new(Wire { tcp, timeout_ms, failed: Cell::new(None) }) };
         if tls {
             let name: Vec<u8> = host.bytes().chain([0]).collect();

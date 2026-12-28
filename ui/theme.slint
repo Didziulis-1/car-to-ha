@@ -15,7 +15,10 @@ export global Theme {
 export global State {
     // live telemetry, pushed from src/lib.rs
     in property <string> source;            // where the readings come from
-    in property <string> gear: "—";
+    in property <string> range: "—";        // km
+    in property <string> trip: "—";         // km
+    in property <string> trip-time: "—";    // min
+    in property <string> door: "—";         // the driver's
     in property <string> speed: "—";        // km/h, already formatted
     in property <string> heading: "—";      // e.g. "135° SE"
     in property <string> coords: "no fix";
@@ -31,10 +34,7 @@ export global State {
     in-out property <string> test;          // how the last test went, or that it was saved
     in-out property <bool> testing;
     callback test-settings();               // src/lib.rs: tries what is typed in
-    in property <string> check;             // how "Check car" went
     in property <string> signs: "°…–";      // only letters that stand in these files are built in; src/lib.rs uses these too
-    in property <bool> checking;
-    callback check-car();                   // src/lib.rs: asks the car's own network, src/gateway.rs
     callback save-settings();               // src/lib.rs: persist the ha record
 }
 

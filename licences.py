@@ -16,7 +16,6 @@ out = ['# Car to HA: other people\'s work in it', '',
        '- parts of the OpenIHU SDK, copyright 2026 X119 and OpenIHU contributors, MIT. https://github.com/x119/OpenIHU',
        '- letters of the Inter font, copyright The Inter Project Authors, SIL Open Font License 1.1. https://rsms.me/inter',
        '- BearSSL, copyright 2016 Thomas Pornin, MIT. https://www.bearssl.org',
-       '- identifiers of values in Volvo\'s modules (the table in src/gateway.rs), from the OBDb, by OBDb contributors, a selection in another form, CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). https://github.com/OBDb',
        '- Rust\'s core and alloc libraries and compiler_builtins, MIT or Apache 2.0. https://github.com/rust-lang/rust',
        '- the Rust crates listed here, each from https://crates.io', '', '| Crate | Licence |', '|---|---|']
 texts, bare = {}, []

@@ -9,6 +9,27 @@ void ihu_log_to_file(LPCWSTR path)
   if (g_logfile != INVALID_HANDLE_VALUE) SetFilePointer(g_logfile, 0, 0, FILE_END);
 }
 
+/* The unit's clock, UTC, in front of a line of the log file: "06:28:38 ". Added for Car to HA. */
+static int log_time(char *a)
+{
+  static void (*volatile get)(void *);
+  static volatile int looked;
+  WORD t[8] = { 0 };                                   /* SYSTEMTIME: hour, minute, second are 4 to 6 */
+  if (!looked) {
+    HANDLE core = LoadLibraryW(L"coredll.dll");
+    get = core ? (void (*)(void *))GetProcAddressW(core, L"GetSystemTime") : 0;
+    looked = 1;
+  }
+  if (!get) return 0;
+  get(t);
+  for (int i = 0; i < 3; i++) {
+    a[3 * i] = (char)('0' + t[4 + i] / 10 % 10);
+    a[3 * i + 1] = (char)('0' + t[4 + i] % 10);
+    a[3 * i + 2] = i < 2 ? ':' : ' ';
+  }
+  return 9;
+}
+
 /* NKDbgPrintfW-style format (%d %u %x %s with wide strings). No floats: varargs
  * floats are doubles and the CE formatter does not print them. */
 void ihu_log(LPCWSTR fmt, ...)
@@ -44,9 +65,9 @@ void ihu_log(LPCWSTR fmt, ...)
   buf[o++] = L'\r'; buf[o++] = L'\n'; buf[o] = 0;
   OutputDebugStringW(buf);
   if (g_logfile != INVALID_HANDLE_VALUE) {
-    char a[520]; int i;
-    for (i = 0; i < o; i++) a[i] = buf[i] < 128 ? (char)buf[i] : '?';
-    DWORD put; WriteFile(g_logfile, a, (DWORD)o, &put, 0); FlushFileBuffers(g_logfile);
+    char a[530]; int i, at = log_time(a);
+    for (i = 0; i < o; i++) a[at + i] = buf[i] < 128 ? (char)buf[i] : '?';
+    DWORD put; WriteFile(g_logfile, a, (DWORD)(at + o), &put, 0); FlushFileBuffers(g_logfile);
   }
 }
 

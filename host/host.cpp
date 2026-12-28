@@ -32,33 +32,48 @@ static bool copy_file(const wchar_t *from, const wchar_t *to)
   return good;
 }
 
-/* A USB stick is a folder \UH<number>; there is no other way to see a log in a car. The run before this one goes there
- * too: if it crashed, its last lines say why. */
-static int copy_log()                                    /* on how many sticks the result of "Check car" is */
+/* The last five runs are kept: this one is data\\run-<g_run>.log, and the one before it has the number below, round and round.
+ * Nothing has to be copied for that when the app starts. */
+enum { RUNS = 5 };
+static int g_run;
+static void run_path(wchar_t *path, int back) { wsprintfW(path, L"%sdata\\run-%d.log", g_base, (g_run + RUNS - back) % RUNS); }
+
+static DWORD size_of(const wchar_t *path)
 {
-  int checks = 0;
+  HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (f == INVALID_HANDLE_VALUE) return 0xffffffffu;
+  DWORD n = GetFileSize(f, 0);
+  CloseHandle(f);
+  return n;
+}
+
+/* A USB stick is a folder \UH<number>; there is no other way to see a log in a car. The runs before this one go there too:
+ * if one crashed, its last lines say why. Only one of those at a time, as they may be long and the screen waits: all of them
+ * once in a run, and after that those that the stick does not have. */
+static void copy_log()
+{
+  static int calls;
+  int back = 1 + calls % (RUNS - 1);
+  bool all = calls < RUNS - 1;
   WIN32_FIND_DATAW fd;
   wchar_t from[320], to[320];
   HANDLE h = FindFirstFileW(L"\\UH*", &fd);
-  if (h == INVALID_HANDLE_VALUE) return 0;
+  if (h == INVALID_HANDLE_VALUE) return;
+  calls++;
   do {
-    wsprintfW(from, L"%sdata\\view.log", g_base);
+    run_path(from, 0);
     wsprintfW(to, L"\\%s\\CarToHa.log", fd.cFileName);
     copy_file(from, to);
-    wsprintfW(from, L"%sdata\\before.log", g_base);
-    wsprintfW(to, L"\\%s\\CarToHa-before.log", fd.cFileName);
-    copy_file(from, to);
+    run_path(from, back);
+    if (back == 1) wsprintfW(to, L"\\%s\\CarToHa-before.log", fd.cFileName);
+    else wsprintfW(to, L"\\%s\\CarToHa-before%d.log", fd.cFileName, back);
+    if (all || size_of(from) != size_of(to)) copy_file(from, to);
     wsprintfW(from, L"%sdata\\car-names.txt", g_base);
     wsprintfW(to, L"\\%s\\CarToHa-names.txt", fd.cFileName);
-    copy_file(from, to);
-    wsprintfW(from, L"%sdata\\car-check.txt", g_base);
-    wsprintfW(to, L"\\%s\\CarToHa-check.txt", fd.cFileName);
-    checks += copy_file(from, to);
+    if (size_of(from) != size_of(to)) copy_file(from, to);
   } while (FindNextFileW(h, &fd));
   FindClose(h);
-  return checks;
 }
-extern "C" int host_copy_logs(void) { return copy_log(); }
 
 /* ---- IVIExtension.dll, the app's side of the HMI. Loaded while running: where it is missing, the log says so. ---- */
 
@@ -362,10 +377,20 @@ extern "C" int ihu_main(void)
   for (int i = 0; i < n; i++) g_base[i] = g_dir[i];
   wsprintfW(path, L"%sdata", g_base);
   CreateDirectoryW(path, 0);
-  wsprintfW(path, L"%sdata\\view.log", g_base);
-  wchar_t before[320];
-  wsprintfW(before, L"%sdata\\before.log", g_base);
-  copy_file(path, before);
+  char run = 0;
+  if (host_read(L"run.txt", &run, 1) == 1 && run >= '0' && run < '0' + RUNS) g_run = (run - '0' + 1) % RUNS;
+  else {                                               /* versions up to 0.7.0 kept two runs, under these names */
+    static const wchar_t *const old[2] = { L"view", L"before" };
+    for (int i = 0; i < 2; i++) {
+      wchar_t from[320];
+      wsprintfW(from, L"%sdata\\%s.log", g_base, old[i]);
+      run_path(path, i + 1);
+      if (copy_file(from, path)) DeleteFileW(from);
+    }
+  }
+  run = (char)('0' + g_run);
+  host_write(L"run.txt", &run, 1);
+  run_path(path, 0);
   DeleteFileW(path);
   ihu_log_to_file(path);
   ihu_log(L"[host] Car to HA in %s, arguments: %s", g_dir, ihu_cmdline ? ihu_cmdline : L"");
