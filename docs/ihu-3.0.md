@@ -76,8 +76,23 @@ has those before. Lines noted offline or just before a crash are sent once there
 change of the raw bytes, the drawing speed, and sendings that went well in under three seconds. The files on the stick have all of it. The log and the app's
 state are sent without a position as well, as that is when they are needed.
 
-Not taken over: past positions sent later (Home Assistant's `/api/states` takes only what is so now), the way through a VPN app (the server is reached by https), and
+Not taken over: the way through a VPN app (the server is reached by https), and
 a destination for the car's navigation (it would be the first thing that this app tells the car to do).
+
+## 0.9.0 in the same car, and what 0.9.1 makes of it
+
+28 December 2026, two drives, all of it read in Home Assistant:
+
+* The log, the trip, the door and the values of `AppSettingLib.dll` came, and asking for those did not end the app. The speed was within 2% of the
+  one between the positions sent.
+* The four tyre numbers were 103 to 108 when the car's display had 2.6 to 2.7 bar: times 0.025 that fits. 255 is none, as after the car was switched off.
+* `fuel_now` is a new number about every kilometre, 90 to 506: probably the use in that kilometre, in tenths of a litre per 100 km. `fuel_average` was 97 when the
+  display had averages of 10.2 and 26.6, so it is neither of them, and is not shown as one.
+* The connection was gone for four minutes. Both addresses from before timed out and the name was not found, so it was not the look-up alone. The places of such a time are now
+  sent later (`src/late.rs`).
+* The trip came to 8.0 km when the display had 9.7. Part of that is the app's: after each stop of 20 seconds or more, it did not count the way until it was found to
+  move at 8 km/h. Now it counts from where the car stood.
+* `GetDriverDistraction` was a third of the log. It is not asked any more.
 
 ## Finding the gear
 

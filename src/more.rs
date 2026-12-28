@@ -58,6 +58,7 @@ fn wanted(name: &str) -> Option<(&str, Gives)> {
     let (function, class) = who.split_once('@')?;
     if !function.starts_with("Get") || !class.starts_with("QVICIFCar") || class.contains(['@', '?']) { return None }
     if class == "QVICIFCarSignal" && ["GetInfo", "GetInfoExtension"].contains(&function) { return None } // src/telemetry.rs has them
+    if function == "GetDriverDistraction" { return None } // two numbers that go up and down all the time: it filled a third of the log
     let what = how.strip_prefix("QBA").or(how.strip_prefix("QAA"))?.strip_suffix("XZ")?;
     let gives = match what {
         "_N" | "C" | "D" | "E" => Gives::Number(0xFF),

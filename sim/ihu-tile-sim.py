@@ -310,14 +310,14 @@ class TileSim(S.Sim):
     def aps(self, this):
         if this != getattr(self, '_aps', None): self.problem('a setting is asked of something else than the object')
         if self.o.more_crash: raise S.GuestExit(5)
-    def s_GetAvgFuelConsumption(self, this, *_): self.aps(this); return 78
-    def s_GetCurrentFuelConsumption(self, this, *_): self.aps(this); return -1 & 0xFFFFFFFF
-    def s_GetFuelConsumptionUnit(self, this, *_): self.aps(this); return 0xABCDEF02      # a byte: the rest is rubbish
+    def s_GetAvgFuelConsumption(self, this, *_): self.aps(this); return self.o.fuel[0]
+    def s_GetCurrentFuelConsumption(self, this, *_): self.aps(this); return self.o.fuel[1] & 0xFFFFFFFF
+    def s_GetFuelConsumptionUnit(self, this, *_): self.aps(this); return 0xABCDEF00 | self.o.fuel[2]      # a byte: the rest is rubbish
     def s_GetSpeedUnit(self, this, *_): self.aps(this); return 0xABCDEF00
     def s_GetDistanceLongUnit(self, this, *_): self.aps(this); return 0xABCDEF01
     def s_GetTempUnit(self, this, *_): self.aps(this); return 0xABCDEF00
     def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCDFFFB               # a short, -5
-    def s_GetTirePressure(self, this, which, *_): self.aps(this); return 0xABCDEF00 | 10 + which
+    def s_GetTirePressure(self, this, which, *_): self.aps(this); return 0xABCDEF00 | self.o.fuel[3] + which
     def fixes(self):
         """a position every second, from a car that stands or goes straight on"""
         if self.now() < getattr(self, 'next_fix', 1e9): return
@@ -620,7 +620,8 @@ class TileSim(S.Sim):
 
     def qt_next(self, *_):
         # w3, w4, w5, satellites, how many: what the position's callback gets beyond its first four
-        self.wr(self.uc.reg_read(S.A.UC_ARM_REG_SP), struct.pack('<5I', 0x0C1A0000, 0x2B10011B, 0x615, 0, 9))
+        s = 16 * 60 + 43 + (int(self.now()) if self.o.gps_clock else 0)      # 01:16:43, or later
+        self.wr(self.uc.reg_read(S.A.UC_ARM_REG_SP), struct.pack('<5I', 0x0C1A0000, 0x011B | s // 60 << 16 | s % 60 << 24, 0x615, 0, 9))
         while True:
             self.pump()
             t = self.now()
@@ -687,6 +688,7 @@ def main():
     ap.add_argument('--car-moves', type=lambda s: tuple(map(float, s.split(','))), default=(0, 0), metavar='KMH,DEGREES')
     ap.add_argument('--car-starts', type=float, default=0, metavar='T', help='it stands until then')
     ap.add_argument('--car-stops', type=float, default=1e9, metavar='T')
+    ap.add_argument('--gps-clock', action='store_true', help='the time that comes with the position goes on')
     ap.add_argument('--door-opens', type=float, default=1e9, metavar='T', help="the driver's")
     ap.add_argument('--no-names', type=float, default=1e9, metavar='T', help='from then on no name can be looked up')
     ap.add_argument('--net-error-until', type=float, default=1e9, metavar='T')
@@ -694,6 +696,7 @@ def main():
     ap.add_argument('--not-admin', action='store_true')
     ap.add_argument('--other-server', action='store_true')
     ap.add_argument('--settings', action='store_true', help='the unit has AppSettingLib.dll')
+    ap.add_argument('--fuel', type=lambda s: tuple(map(int, s.split(','))), default=(78, -1, 2, 10), metavar='AVERAGE,NOW,UNIT,TYRE', help='what it tells')
     ap.add_argument('--log-status', type=int, default=200, help='what the log is answered with')
     ap.add_argument('--more-crash', action='store_true')
     ap.add_argument('--car-size', type=int, default=40, help='bytes that its GetInfo writes')

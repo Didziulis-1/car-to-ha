@@ -11,6 +11,8 @@ const PARKED_MS: u32 = 20_000;
 /// km/h. A parked car's position wanders at up to 4.
 const BEGINS: f32 = 8.0;
 const GOES_ON: f32 = 5.0;
+/// From where it stood to where it is found to move. More than this is no start, but a position that was wrong or old.
+const CREPT_M: f64 = 150.0;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Report {
@@ -34,10 +36,10 @@ impl Report {
 #[derive(Clone, Copy)]
 struct At { ms: u32, lat: f64, lon: f64 }
 
-pub struct Trip { pub report: Report, from: Option<At>, seen: u32, moved: u32 }
+pub struct Trip { pub report: Report, from: Option<At>, rest: Option<At>, seen: u32, moved: u32 }
 
 impl Trip {
-    pub const fn new() -> Trip { Trip { report: Report { metres: 0.0, seconds: 0.0, moved: 0, parked: 0 }, from: None, seen: 0, moved: 0 } }
+    pub const fn new() -> Trip { Trip { report: Report { metres: 0.0, seconds: 0.0, moved: 0, parked: 0 }, from: None, rest: None, seen: 0, moved: 0 } }
 
     /// A new position at this tick, with its Unix time and the speed. True: the car has just been found to stand.
     pub fn fix(&mut self, ms: u32, utc: u32, lat: f64, lon: f64, kmh: Option<f32>) -> bool {
@@ -47,10 +49,12 @@ impl Trip {
         let Some(from) = self.from else {
             if kmh >= BEGINS {
                 if utc.saturating_sub(self.report.moved) > SAME_TRIP_S { self.report = Report { parked: self.report.parked, ..Report::default() } }
+                // it was already on its way when it was found to move: that belongs to the trip, at each stop some twenty metres
+                if let Some(way) = self.rest.take().map(|r| metres(r, now)).filter(|w| *w <= CREPT_M) { self.report.metres += way }
                 self.report.moved = utc;
                 self.moved = ms;
                 self.from = Some(now);
-            }
+            } else if self.rest.is_none() { self.rest = Some(now) }
             return false;
         };
         if kmh >= GOES_ON {
@@ -64,7 +68,7 @@ impl Trip {
                 self.from = Some(now);
             }
         } else if ms.wrapping_sub(self.moved) >= PARKED_MS {
-            self.from = None;
+            self.rest = self.from.take();
             self.report.parked = self.report.moved;
             return true;
         }

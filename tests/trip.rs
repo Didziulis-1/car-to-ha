@@ -35,6 +35,19 @@ fn drive(t: &mut Trip, start_s: u32, legs: &[(u32, f64)]) -> (u32, Vec<u32>) {
     assert!((t.report.metres - 500.0).abs() < 30.0, "a new one: {:?}", t.report);
     assert_eq!(t.report.parked, T0 + s - 30);
 }
+#[test] fn nothing_is_lost_at_the_stops() {
+    let mut t = Trip::new();
+    let one: &[(u32, f64)] = &[(25, 0.0), (2, 3.0), (3, 7.0), (20, 36.0), (3, 7.0), (2, 3.0)];
+    drive(&mut t, 0, &one.repeat(20));
+    let whole = 20.0 * (2.0 * (2.0 * 3.0 + 3.0 * 7.0) + 20.0 * 36.0) / 3.6;
+    assert!((t.report.metres - whole).abs() < 0.02 * whole, "{whole}: {:?}", t.report);
+}
+#[test] fn an_old_position_at_the_start() {
+    let mut t = Trip::new();
+    t.fix(1000, T0 + 1, 60.1, 25.0, Some(0.0));
+    drive(&mut t, 1, &[(100, 36.0)]);
+    assert!((t.report.metres - 1000.0).abs() < 30.0, "{:?}", t.report);
+}
 #[test] fn a_parked_car_wanders() {
     let mut t = Trip::new();
     for s in 1..600u32 { assert!(!t.fix(s * 1000, T0 + s, 60.0 + (s % 7) as f64 * 1e-5, 25.0, Some(3.7))); }

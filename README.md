@@ -23,7 +23,12 @@ drive from one car; what is new since then has run in the simulator only.** The 
   (`binary_sensor.volvo_driver_door`), the trip (`sensor.volvo_trip_distance`, `sensor.volvo_trip_time`), when the car last came to
   stand (`sensor.volvo_last_parked`), and how the app itself is doing (`sensor.volvo_app`: on the screen or hidden, its version, how
   many sends failed in each, the longest gap, the minutes since it was started). These go out when they change.
-- `sensor.volvo_car_values` has the car's bytes as they are, and the fuel use and tyre values if the unit gives them. What most of them
+- Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`; which wheel is which is not known yet) and the fuel use of about the last
+  kilometre (`sensor.volvo_fuel_last_km`, a test), if the unit gives them.
+- Where the car was while it was offline is sent once there is a connection again, up to an hour of driving: `sensor.volvo_gps_late`, whose state is the time
+  at which it was there. It is an entity of its own so that no automation takes an old place for the car arriving. For the whole way on a map, put both
+  into a map card. These places are kept in memory only, so they are lost if the unit goes to sleep first.
+- `sensor.volvo_car_values` has the car's bytes as they are, and the unit's own fuel and tyre numbers. What most of them
   mean is not known. Open a door or refuel, and its history shows which one changed.
 - Tells where the car is every ten seconds while it drives, and every thirty while it stands (at home, over `http`, always every ten).
 - `sensor.volvo_log` has the app's log, in Home Assistant's history, so that no USB stick is needed to read it: new lines with each sending, and

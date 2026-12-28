@@ -57,8 +57,9 @@ address = lambda name, *ips: record(struct.pack('<5I', zlib.crc32(name), *ips, *
 KNOWN = address(b'ha.example.org', 0xCB007101, 0xCB007102)
 KNOWN_HOME = address(b'homeassistant.local', 0xC0A80132)
 # a long log of a run before: with what is left out, with what JSON must not have as it is, and with no end to its last line
-LONG_LOG = b''.join(b'06:00:00 [x] line %d\r\n06:00:00 [car] fix=00\r\n' % i for i in range(900)) + b'06:00:01 [x] "a\\b" \xff\r\n06:00:02 [x] it ends he'
+LONG_LOG = b''.join(b'06:00:00 [x] line %d\r\n06:00:00 [car] fix=00\r\n06:00:00 [more] GetDriverDistraction@QVICIFCarConfiguration=00\r\n' % i for i in range(900)) + b'06:00:01 [x] "a\\b" \xff\r\n06:00:02 [x] it ends he'
 GPS = '/api/states/device_tracker.volvo_gps '
+LATE = 'sensor.volvo_gps_late HTTP'
 
 
 
@@ -80,24 +81,24 @@ NAMES = ['?GetInstance@QVICIFCarSignal@@SAPAV1@XZ', '?Initialize@QVICIFCarSignal
          '?GetTirePressure@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info_TirePressure@@XZ', '?GetDoorOpen@QVICIFCarSignal@@QBA_NXZ',
          '?GetIgnition@QVICIFCarStat@@QBA?AW4QVICIF_IGN@QVICIFCommon@@XZ', '?GetInfo@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info@@XZ',
          '?GetVin@QVICIFCarStat@@QBA?AUQVICIF_Common_String@@XZ', '?GetSeat@QVICIFCarStat@@QBAHH@Z', '?RequestReset@QVICIFCarStat@@QBA_NXZ',
-         '?SetLock@QVICIFCarStat@@QBA_NXZ', '?GetMode@QVICIFMedia@@QBAHXZ', '?GetBuffer@QVICIFCarStat@@QAAPAXXZ']
+         '?SetLock@QVICIFCarStat@@QBA_NXZ', '?GetDriverDistraction@QVICIFCarStat@@QBA?AUQVICIF_CarStat_Info@@XZ', '?GetMode@QVICIFMedia@@QBAHXZ', '?GetBuffer@QVICIFCarStat@@QAAPAXXZ']
 MORE = {'ha.a': HA_ON, 'Windows/QtVictoriaIF.dll': library(NAMES)}
 
 # name -> (simulator arguments, texts that must be in its output, {file: bytes} to pre-seed, texts that must not be there)
 SCENES = {
     'tile': ('--state 0.3,3 --shot 1.5,a.png --tap 2,380,783 --shot 3.5,b.png --state 4,3 --state 4.6,2 --exit-after 5.2',
              ['asking for full screen', 'state 4', 'hidden', "tile text 'Car to HA'"], DEMO),
-    'full': ('--state 0.3,4 --shot 1.5,a.png --exit-after 3', ['first frame', 'state 4', 'source: Demo'], DEMO),
-    'settings': ('--state 0.3,4 --shot 1.5,a.png --exit-after 3', ['settings loaded'], {'ha.a': HA_OFF, **DEMO}),
-    'eye': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{EYE} --shot 3,b.png --tap 3.5,{EYE} --shot 4.5,c.png --exit-after 5', [], {'ha.a': HA_LONG, **DEMO}),
-    'eye-typing': (f'--state 0.3,4 --tap 2,{TOKEN} --shot 3,a.png --tap 3.5,669,580 --shot 5,b.png --exit-after 5.5', [], {'ha.a': HA_LONG, **DEMO}),
-    'keyboard': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{TOKEN} --shot 3,b.png --drag 3.5,300,300,300,560 --shot 5,c.png --exit-after 5.5', [], {'ha.a': HA_LONG, **DEMO}),
+    'full': ('--state 0.3,4 --shot 1.5,a.png --exit-after 7', ['first frame', 'state 4', 'source: Demo'], DEMO),
+    'settings': ('--state 0.3,4 --shot 1.5,a.png --exit-after 7', ['settings loaded'], {'ha.a': HA_OFF, **DEMO}),
+    'eye': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{EYE} --shot 3,b.png --tap 3.5,{EYE} --shot 4.5,c.png --exit-after 9', [], {'ha.a': HA_LONG, **DEMO}),
+    'eye-typing': (f'--state 0.3,4 --tap 2,{TOKEN} --shot 3,a.png --tap 3.5,669,580 --shot 5,b.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
+    'keyboard': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{TOKEN} --shot 3,b.png --drag 3.5,300,300,300,560 --shot 5,c.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
     # publishing is off in these, so that whatever is sent comes from the test
-    'test': (f'--state 0.3,4 --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 4', ['sent GET /api/ HTTP', 'sent POST /api/template', 'test: It works'], {'ha.a': HA_OFF, **DEMO}, ['/api/states']),
-    'test-token': (f'--http 401 --state 0.3,4 --tap 1.5,{TEST} --exit-after 4', ['does not accept this token'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
-    'test-not-admin': (f'--not-admin --state 0.3,4 --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 4', ['not an administrator'], {'ha.a': HA_OFF, **DEMO}, ['It works']),
-    'test-other': (f'--other-server --state 0.3,4 --tap 1.5,{TEST} --exit-after 4', ['it is not Home Assistant'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
-    'test-offline': (f'--net-error 10060 --state 0.3,4 --tap 1.5,{TEST} --exit-after 4', ['test: Failed: no good answer (10060)'], {'ha.a': HA_OFF, **DEMO}),
+    'test': (f'--state 0.3,4 --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 8', ['sent GET /api/ HTTP', 'sent POST /api/template', 'test: It works'], {'ha.a': HA_OFF, **DEMO}, ['/api/states']),
+    'test-token': (f'--http 401 --state 0.3,4 --tap 1.5,{TEST} --exit-after 8', ['does not accept this token'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
+    'test-not-admin': (f'--not-admin --state 0.3,4 --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 8', ['not an administrator'], {'ha.a': HA_OFF, **DEMO}, ['It works']),
+    'test-other': (f'--other-server --state 0.3,4 --tap 1.5,{TEST} --exit-after 8', ['it is not Home Assistant'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
+    'test-offline': (f'--net-error 10060 --state 0.3,4 --tap 1.5,{TEST} --exit-after 8', ['test: Failed: no good answer (10060)'], {'ha.a': HA_OFF, **DEMO}),
     'test-firewall': (f'--firewall 3 --state 0.3,4 --tap 1.5,{TEST} --exit-after 14', ['way 3', 'test: It works'], {'ha.a': HA_OFF, **DEMO}),
     'test-https': (f'--tls good.pem --state 0.3,4 --tap 1.5,{TEST} --exit-after 14', ['secure connection', 'test: It works'], {'ha.a': HA_TLS, **DEMO}, ['/api/states']),
     'test-empty': (f'--state 0.3,4 --tap 1.5,{TEST} --exit-after 6', [], DEMO, ['sim: sent', '[ha] testing']),
@@ -126,15 +127,20 @@ SCENES = {
     # after a lost connection it is tried again in five seconds, not in thirty
     'soon-again': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 7 --state 0.3,4 --exit-after 14', ['publish failed: Net(Connect(10060))', '[ha] published', '"failed_on_screen":2'], OUT_ON),
     # over the internet: every ten seconds while the car drives, every thirty while it stands; and a sign of life each minute
-    'often': (f'{HERE} --tls good.pem --car-moves 50,90 --state 0.3,4 --exit-after 38', ['[ha] published'], OUT_ON),
-    'seldom': (f'{HERE} --tls good.pem --state 0.3,4 --exit-after 38', ['[ha] published'], OUT_ON),
+    'often': (f'{HERE} --tls good.pem --car-moves 50,90 --state 0.3,4 --exit-after 38', ['[ha] published'], OUT_ON, [LATE]),
+    'seldom': (f'{HERE} --tls good.pem --state 0.3,4 --exit-after 38', ['[ha] published'], OUT_ON, [LATE]),
+    # where it was while nothing could be sent comes later, with its time; not for a car that stood
+    'late': (f'{HERE} --tls good.pem --gps-clock --car-moves 50,90 --net-error 10060 --net-error-until 36 --state 0.3,4 --exit-after 58', [LATE, 'places from before'], OUT_ON),
+    'late-stood': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 17 --state 0.3,4 --exit-after 34', ['[ha] published'], OUT_ON, [LATE]),
     'lives': (f'{HERE} --state 0.3,4 --exit-after 72', ['"running_min":0', '"running_min":1'], {'ha.a': HA_ON}),
     # the log for Home Assistant: the run before from where it was, this one as it grows, also what was noted while the car was offline
     'log': (f'{HERE} --car-moves 50,90 --state 0.3,4 --exit-after 34', ['sensor.volvo_log HTTP'], {**MORE, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 %d' % LONG_LOG.index(b'06:00:00 [x] line 5\r')}),
-    'log-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 17 --state 0.3,4 --exit-after 34', ['[ha] published'], {**OUT_ON, 'run.txt': b'2', 'run-2.log': b'', 'log-sent.txt': b'2 0'}),
+    'log-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --state 0.3,4 --exit-after 34', ['[ha] published'], {**OUT_ON, 'run.txt': b'2', 'run-2.log': b'', 'log-sent.txt': b'2 0'}),
     'log-refused': (f'{HERE} --log-status 400 --state 0.3,4 --exit-after 14', ['[ha] published'], {'ha.a': HA_ON}, ['publish failed']),
     # the other library: all of it, a unit that lacks a function, and one where asking ends the app
     'fuel': (f'{HERE} --settings --state 0.3,4 --exit-after 42', ['[set] goes well', '"fuel_average":78,"fuel_now":-1,"fuel_unit":2,"speed_unit":0,"distance_unit":1,"temperature_unit":0,"temperature_driver":-5,"tyre_0":10,"tyre_1":11,"tyre_2":12,"tyre_3":13,"icon"'], MORE),
+    'tyres': (f'{HERE} --settings --fuel 97,212,0,104 --state 0.3,4 --exit-after 36', ['sensor.volvo_tyre_1 HTTP', '"state":2.60,', 'sensor.volvo_tyre_3 HTTP', '"state":2.65,', 'sensor.volvo_tyre_4 HTTP', 'sensor.volvo_fuel_last_km HTTP', '"state":21.2,'], {'ha.a': HA_ON}),
+    'tyres-none': (f'{HERE} --settings --fuel 0,0,0,252 --state 0.3,4 --exit-after 36', ['[set] goes well', '"tyre_3":255'], {'ha.a': HA_ON}, ['volvo_tyre', 'volvo_fuel']),
     'fuel-less': (f'{HERE} --settings --no-export GetTirePressure --no-export GetTempDriver --state 0.3,4 --exit-after 36', ['misses ?GetTirePressure@APS', '"temperature_unit":0,"icon"'], {'ha.a': HA_ON}),
     'fuel-none': (f'{HERE} --state 0.3,4 --exit-after 24', ['AppSettingLib.dll: error 126', '[ha] published'], {'ha.a': HA_ON}, ['fuel_']),
     'fuel-ends-it': (f'{HERE} --settings --more-crash --state 0.3,4 --exit-after 32', ['asks AppSettingLib'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 1'}, ['[set] goes well']),
@@ -258,7 +264,7 @@ def scene(name):
     bad += ['a part of the log is too long'] * any(len(json.dumps(j['attributes'])) > 16000 or len(j['state']) > 255 for j in told)
     if name in ('log', 'log-offline'):
         runs = [LONG_LOG[LONG_LOG.index(b'06:00:00 [x] line 5\r'):]] * (name == 'log') + [(data / 'run-3.log').read_bytes()]
-        left_out = r'^(\d\d:\d\d:\d\d )?(\[car\] (fix=|changed|has )|\[ha\] (sending|published)|\[qt|\[tele\] .* gear=|\[ui\] .* frames in |$)'
+        left_out = r'^(\d\d:\d\d:\d\d )?(\[car\] (fix=|changed|has )|\[ha\] (sending|published)|\[qt|\[more\] GetDriverDistraction@|\[tele\] .* gear=|\[ui\] .* frames in |$)'
         lines = [ln for r in runs for ln in re.sub(r'[^\x20-\x7e\n]', '?', r.decode('latin-1').replace('\r', '')).split('\n') if not re.search(left_out, ln)]
         got = [ln for ln in text.split('\n') if ln and '[ha] published' not in ln]
         if got != lines[:len(got)] or len(lines) - len(got) > 6 or len(got) < (900 if name == 'log' else 20):
@@ -266,6 +272,13 @@ def scene(name):
             bad.append(f'the log that was sent is another one: {len(got)} lines of {len(lines)}, first {got[at:at + 1]} for {lines[at:at + 1]}')
     if name == 'log-offline' and text.count('publish failed: Net(Connect(10060))') < 2:
         bad.append('what went wrong offline was not told')
+    if name == 'late':
+        late = [(m[1], float(m[3]), m.start()) for m in re.finditer(r'volvo_gps_late HTTP.*?"state":"([^"]+)".*?"latitude":([\d.-]+),"longitude":([\d.-]+)', log)]
+        when, where = [datetime.datetime.fromisoformat(p[0]).timestamp() for p in late], [p[1] for p in late]
+        if not 3 <= len(late) <= 6 or any(not 8 <= b - a <= 16 for a, b in zip(when, when[1:])) or any(b - a < 0.00035 for a, b in zip(where, where[1:])):
+            bad.append(f'the places from before are not one way: {when}, {where}')
+        if late and log.index(GPS) > late[0][2]:
+            bad.append('the places from before came before the one where the car is')
     if name == 'fuel-ends-it' and (data / 'set-tries.txt').read_bytes() != VERSION + b' 2':
         bad.append('the try is not counted')
     if name == 'soon-again':

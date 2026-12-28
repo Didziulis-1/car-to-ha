@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The fuel used, the tyres and the units, from another library of the unit, AppSettingLib.dll. That it has them is a finding of
-//! nis057489's Volvo Remote Access, from a 3.2. Whether a 3.0 has them, and what the numbers mean, is not known.
+//! nis057489's Volvo Remote Access, from a 3.2. A 3.0 has them too (28 December 2026). What `fuel_average` is
+//! an average of is not known: it was 97 when the car's display had 10.2 and 26.6.
 //!
 //! As with src/more.rs, asking may end the app. So it comes last, and not any more after two starts at which it did not go well.
 
@@ -28,6 +29,13 @@ unsafe impl Sync for Shared {} // the GUI thread only
 static STATE: Shared = Shared(Cell::new(State { stage: 0, began: 0, looked: 0, values: None, lines: 0 }));
 
 pub fn values() -> Option<Values> { STATE.0.get().values }
+
+/// In bar.
+pub fn tyres(v: &Values) -> [Option<f64>; 4] {
+    core::array::from_fn(|i| (40..=200).contains(&v[7 + i]).then(|| v[7 + i] as f64 * 0.025))
+}
+/// Litres per 100 km. It is a new number about once a kilometre, and 0 after the start until there is one.
+pub fn last_km(v: &Values) -> Option<f64> { (v[2] == 0 && (1..=2000).contains(&v[1])).then(|| v[1] as f64 / 10.0) }
 
 /// "name":number, with a comma between them
 pub fn json(v: &Values) -> String {

@@ -14,6 +14,7 @@ slint::include_modules!();
 #[allow(dead_code)] mod http;
 mod ha;
 mod journal;
+mod late;
 mod more;
 mod motion;
 mod settings;
@@ -144,6 +145,7 @@ fn use_settings(cfg: &ha::Config) {
     HA_PUBLISH.store(0, Relaxed);
     HA_FAILS.store(0, Relaxed);
     TOLD.0.borrow_mut().sent.clear();
+    late::forget();
     forget_permit();
 }
 
@@ -422,11 +424,22 @@ fn has_moved() -> bool {
     match (telemetry::place_now(), ARRIVED.0.get()) { (Some(a), Some(b)) => trip::metres_between(a, b) >= MOVED_M, (a, _) => a.is_some() }
 }
 
+/// Notes the way while nothing gets through: after a failure, or when a sending takes long. Every ten seconds, as it would have been sent.
+fn keep_way() {
+    static KEPT: AtomicU32 = AtomicU32::new(0);
+    let t = now();
+    if HA_CONFIGURED.load(Relaxed) != 2 || t.wrapping_sub(KEPT.load(Relaxed)) < DRIVING_MS { return }
+    let slow = HA_PUBLISH.load(Relaxed) == 1 && t.wrapping_sub(LAST.load(Relaxed)) >= DRIVING_MS;
+    if HA_FAILS.load(Relaxed) == 0 && !slow { return }
+    KEPT.store(t, Relaxed);
+    late::keep(&telemetry::sample());
+}
+
+static LAST: AtomicU32 = AtomicU32::new(0); // when the last sending began, or is to be taken to have begun
 /// Publishes the telemetry to Home Assistant on a cadence, from a worker thread (the network
 /// blocks). Does nothing until the app is set up (no "ha" config). Runs even while the tile is
 /// closed, so the car keeps reporting.
 fn publish_tick() {
-    static LAST: AtomicU32 = AtomicU32::new(0);
     static EVERY: AtomicU32 = AtomicU32::new(10_000);
     static SOON: AtomicBool = AtomicBool::new(false);
     let t = now();
@@ -452,8 +465,12 @@ fn publish_tick() {
     let items: Vec<ha::Item> = ha::items(&cfg, &snap, &telemetry::trip(), &TOLD.0.borrow().health).into_iter().filter(is_new).collect();
     let sending = items.clone();
     let (journal, end) = journal::next(&cfg);
+    let (mut extra, until) = late::next(&cfg);
+    let n_late = extra.len();
+    extra.extend(journal);
+    let failed = snap.clone();
     log("[ha] sending");
-    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending, &journal), move |news| {
+    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending, &extra), move |news| {
         if let unit::News::Done(r) = news {
             BUSY.store(false, Relaxed);
             match r {
@@ -461,10 +478,17 @@ fn publish_tick() {
                     let last = HA_WHEN.load(Relaxed);
                     if last != 0 { let h = &mut TOLD.0.borrow_mut().health; h.longest_gap_s = h.longest_gap_s.max(now().wrapping_sub(last) / 1000) }
                     HA_FAILS.store(0, Relaxed);
-                    if same_server(&asked) { have_sent(&items); ARRIVED.0.set(place.or(ARRIVED.0.get())); journal::taken(end) }
+                    if same_server(&asked) { have_sent(&items); ARRIVED.0.set(place.or(ARRIVED.0.get())); journal::taken(end);
+                        if let Some(at) = place { late::arrived(at) }
+                        if n_late > 0 {
+                            log(&format!("[ha] and {n_late} places from before"));
+                            if late::taken(until) { SOON.store(true, Relaxed) }
+                        }
+                    }
                     HA_PUBLISH.store(if empty { 4 } else { 2 }, Relaxed); HA_WHEN.store(now().max(1), Relaxed); WAY_WORKED.store(true, Relaxed); WAY_ROUNDS.store(0, Relaxed); log(&format!("[ha] published after {} ms", now().wrapping_sub(t)));
                 }
                 Err(e) => {
+                    if same_server(&asked) { late::keep(&failed) }
                     HA_WHY.store(why(&e), Relaxed);
                     HA_PUBLISH.store(3, Relaxed); log(&format!("[ha] publish failed: {e:?} after {} ms", now().wrapping_sub(t)));
                     {
@@ -498,6 +522,7 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
     more::beat(STARTED.load(Relaxed), &|s| log(s));
     settings::beat(&|s| log(s));
     test_tick();
+    keep_way();
     publish_tick();
     unit::poll()
 }

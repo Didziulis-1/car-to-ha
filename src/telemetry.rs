@@ -68,6 +68,8 @@ impl Gear {
 pub struct Telemetry {
     /// Latitude and longitude in degrees.
     pub position: Option<(f64, f64)>,
+    /// The Unix time that came with it; 0: none.
+    pub utc: u32,
     pub speed_kmh: Option<f32>,
     pub heading_deg: Option<f32>,
     pub gear: Option<Gear>,
@@ -268,6 +270,7 @@ fn sample_live() -> Telemetry {
     let mut g = [0u8; 24];
     if unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } != 0 {
         t.position = place(&g);
+        t.utc = trip::utc(&g[14..20]);
         t.raw_gnss = Some(g);
     }
     let w = WATCH.0.borrow();

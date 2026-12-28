@@ -152,6 +152,15 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     add("sensor", "app", format!("\"{}\"", if health.shown { "on screen" } else { "hidden" }), format!(
         "\"version\":\"{}\",\"failed_on_screen\":{},\"failed_hidden\":{},\"last_failure\":\"{}\",\"longest_gap_s\":{},\"running_min\":{},\"icon\":\"mdi:car-connected\",\"friendly_name\":\"Car to HA\"",
         env!("CARGO_PKG_VERSION"), health.failed_shown, health.failed_hidden, health.last_failure, health.longest_gap_s, health.running_min));
+    if let Some(v) = &t.settings {
+        // their number times 0.025 is what the car's own display showed, 2.6 to 2.7 bar. 255 is none. Which wheel is which is not known
+        for (i, bar) in settings::tyres(v).into_iter().enumerate() {
+            if let Some(bar) = bar { add("sensor", &format!("tyre_{}", i + 1), format!("{bar:.2}"), format!("\"unit_of_measurement\":\"bar\",\"device_class\":\"pressure\",\"icon\":\"mdi:car-tire-alert\",\"friendly_name\":\"Tyre {}\"", i + 1)) }
+        }
+        if let Some(l) = settings::last_km(v) {
+            add("sensor", "fuel_last_km", format!("{l:.1}"), "\"unit_of_measurement\":\"L/100km\",\"icon\":\"mdi:fuel\",\"friendly_name\":\"Fuel use, last kilometre (test)\"".into());
+        }
+    }
     // the bytes as they are, so that what they mean can be found out at home: do something in the car, then see which one changed
     if let Some(car) = &t.raw_car {
         let mut a = format!("\"car\":\"{}\"", hex(car));
@@ -164,8 +173,8 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     all
 }
 
-/// Publish one snapshot, only what the car told. Returns the first error, so the caller can show the link state.
-pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], journal: &[Item]) -> Result<(), http::Error> {
+/// Publish one snapshot, only what the car told, and then what may come late: places from before, and the log. Returns the first error, so the caller can show the link state.
+pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], late: &[Item]) -> Result<(), http::Error> {
     let (host, tls) = cfg.server();
     let c = &mut http::Client::new(host, cfg.port, tls, 8000);
     if let Some((lat, lon)) = t.position {
@@ -189,8 +198,8 @@ pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], journal: &[Item]) ->
         sensor(c, cfg, "gear", &format!("\"{}\"", g.label()), "\"icon\":\"mdi:car-shift-pattern\",\"friendly_name\":\"Gear\"")?;
     }
     for i in items { post(c, cfg, &i.entity, &i.json)? }
-    for i in journal {
-        // one that Home Assistant does not like is passed over: the log must not hold up the rest for ever
+    for i in late {
+        // one that Home Assistant does not like is passed over: these must not hold up the rest for ever
         match post(c, cfg, &i.entity, &i.json) { Ok(()) | Err(http::Error::Status(_)) => {} Err(e) => return Err(e) }
     }
     Ok(())
