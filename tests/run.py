@@ -85,6 +85,10 @@ NAMES = ['?GetInstance@QVICIFCarSignal@@SAPAV1@XZ', '?Initialize@QVICIFCarSignal
          '?GetIgnition@QVICIFCarStat@@QBA?AW4QVICIF_IGN@QVICIFCommon@@XZ', '?GetInfo@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info@@XZ',
          '?GetVin@QVICIFCarStat@@QBA?AUQVICIF_Common_String@@XZ', '?GetSeat@QVICIFCarStat@@QBAHH@Z', '?RequestReset@QVICIFCarStat@@QBA_NXZ',
          '?SetLock@QVICIFCarStat@@QBA_NXZ', '?GetDriverDistraction@QVICIFCarStat@@QBA?AUQVICIF_CarStat_Info@@XZ', '?GetMode@QVICIFMedia@@QBAHXZ', '?GetBuffer@QVICIFCarStat@@QAAPAXXZ']
+MANY = ['GetA', 'GetB'] + [f'GetC{n:04}' for n in range(1598)]
+# a program with names in both kinds of letters, at even and odd places, one across the border of two blocks, and what is none
+HUB = b'MZ\0' + b'.?AVVFSpeedHandler@@\0' + 'VFFuelHandler'.encode('utf-16-le') + b'\0\0' + b'VFHandler\0Notifying\0VFOther\0' + 'NotifyLowFuel'.encode('utf-16-le') + b'\0\0'
+HUB = HUB.ljust(32768 - 5, b'\1') + b'VFDoorHandler\0' + b'\2' * 50000
 MORE = {'ha.a': HA_ON, 'Windows/QtVictoriaIF.dll': library(NAMES)}
 
 # name -> (simulator arguments, texts that must be in its output, {file: bytes} to pre-seed, texts that must not be there)
@@ -141,7 +145,7 @@ SCENES = {
     'lives': (f'{HERE} --state 0.3,4 --exit-after 72', ['"running_min":0', '"running_min":1'], {'ha.a': HA_ON}),
     # the log for Home Assistant: the run before from where it was, this one as it grows, also what was noted while the car was offline
     'log': (f'{HERE} --car-moves 50,90 --state 0.3,4 --exit-after 34', ['sensor.volvo_log HTTP'], {**MORE, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 %d' % LONG_LOG.index(b'06:00:00 [x] line 5\r')}),
-    'log-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --state 0.3,4 --exit-after 34', ['[ha] published'], {**OUT_ON, 'run.txt': b'2', 'run-2.log': b'', 'log-sent.txt': b'2 0'}),
+    'log-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --state 0.3,4 --exit-after 34', ['[ha] published'], {**OUT_ON, 'run.txt': b'2', 'run-2.log': b'', 'log-sent.txt': b'2 0', 'find-done.txt': VERSION}),
     'log-refused': (f'{HERE} --log-status 400 --state 0.3,4 --exit-after 14', ['[ha] published'], {'ha.a': HA_ON}, ['publish failed']),
     # the log switched off: by the settings, by the stick, on the screen; and on again, when what was noted before is not sent
     'log-off': (f'{HERE} --state 0.3,4 {OPEN_HA} --shot 2,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS, 'sensor.volvo_app HTTP', 'sensor.volvo_car_values HTTP'], {**MORE, 'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
@@ -165,11 +169,18 @@ SCENES = {
     'no-position': (f'{HERE} --no-export RequestGNSSData --state 0.3,4 --exit-after 4', ['source: Car', '[car] changed', 'sensor.volvo_log HTTP', 'sensor.volvo_app HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed']),
     'more': (f'{HERE} --state 0.3,4 {OPEN_CAR} --exit-after 24', [f'{len(NAMES)} names, 3 to read', 'GetTirePressure@QVICIFCarSignal=f000f100f200f300', 'GetTirePressure@QVICIFCarSignal=f000f100f200c700',
               'GetDoorOpen@QVICIFCarSignal=01000000', 'GetIgnition@QVICIFCarStat=03000000', 'goes well', '090d100000001a0c1b01102b15060000 sats=9'], MORE),
-    # another library is looked for: only its file, so it is an error to load it
-    'find': (f'{HERE} --state 0.3,4 --exit-after 24', ['[find] \\Windows\\PhysicalMemory.dll: attributes', '3 names', '[find] ?Map@CPhysicalMemory@@QAAPAXKK@Z PM_Close PM_Open'],
-             {**MORE, 'Windows/PhysicalMemory.dll': library(['PM_Open', 'PM_Close', '?Map@CPhysicalMemory@@QAAPAXKK@Z'])}, ['does not have it', 'PhysicalMemory.dll: error']),
-    'find-damaged': (f'{HERE} --state 0.3,4 --exit-after 24', ['PhysicalMemory.dll has no list of names', '[ha] published'], {**MORE, 'Windows/PhysicalMemory.dll': b'MZ' + b'\xff' * 3000}, ['does not have it']),
-    'find-none': (f'{HERE} --state 0.3,4 --exit-after 24', ['[find] PhysicalMemory.dll: this unit does not have it', '[ha] published'], MORE, ['PhysicalMemory.dll: attributes']),
+    # what the unit's own files have names for. They are only read: it is an error to load them
+    'find': (f'{HERE} --state 0.3,4 --exit-after 46', ['[find] \\Windows\\PhysicalMemory.dll: attributes 80, ', ' bytes, 3 names', '[find] ?Map@CPhysicalMemory@@QAAPAXKK@Z PM_Close PM_Open',
+              '[find] \\SD1\\APS\\bin\\appsettinglib.dll: attributes 80, ', '[find] GetA GetB', 'and 100 more, on the stick only', '\\SD1\\APS\\VehicleFunction.exe: attributes 80, ', ' bytes, 5 names',
+              '[find] NotifyLowFuel VFDoorHandler VFFuelHandler VFHandler VFSpeedHandler', '[find] IPILib.dll: this unit does not have it', 'VFUNC_INFO: attributes 80, 6 bytes', '[find] done'],
+             {**MORE, 'Windows/PhysicalMemory.dll': library(['PM_Open', 'PM_Close', '?Map@CPhysicalMemory@@QAAPAXKK@Z']), 'SD1/APS/bin/appsettinglib.dll': library(MANY),
+              'SD1/APS/VehicleFunction.exe': HUB, 'SD1/VFUNC_INFO': b'SECRET', 'UH1/IPILib.dll': library(['OnTheStick'])}, ['OnTheStick', 'SECRET']),
+    'find-damaged': (f'{HERE} --state 0.3,4 --exit-after 26', ['PhysicalMemory.dll: attributes 80, 3002 bytes, has no list of names', 'shm.dll: attributes 80, cannot be read: 0', 'VFUNC_INFO: a folder with 2 things in it', '[find] done', '[ha] published'],
+                     {**MORE, 'Windows/PhysicalMemory.dll': b'MZ' + b'\xff' * 3000, 'Windows/shm.dll': b'', 'SD1/VFUNC_INFO/a': b'1', 'SD1/VFUNC_INFO/b': b'2'}),
+    'find-none': (f'{HERE} --state 0.3,4 --exit-after 26', ['[find] PhysicalMemory.dll: this unit does not have it', '[find] VehicleFunction.exe: this unit does not have it', '[find] done', '[ha] published'], MORE, ['.dll: attributes']),
+    # once for each version
+    'find-again': (f'{HERE} --state 0.3,4 --exit-after 24', ['[find] was done in a run before', '[ha] published'], {**MORE, 'find-done.txt': VERSION}, ['looks for']),
+    'find-new-version': (f'{HERE} --state 0.3,4 --exit-after 26', ['[find] looks for', '[find] done'], {**MORE, 'find-done.txt': b'0.9.3-beta'}, ['was done']),
     'more-ends-it': (f'{HERE} --more-crash --state 0.3,4 --exit-after 16', ['asks GetIgnition@QVICIFCarStat'], {**MORE, 'more-tries.txt': VERSION + b' 1'}, ['goes well']),
     'more-left-out': (f'{HERE} --more-crash --state 0.3,4 --exit-after 14', ['left out', '[ha] published'], {**MORE, 'more-tries.txt': VERSION + b' 2'}, ['[more] asks']),
     'more-damaged': (f'{HERE} --state 0.3,4 --exit-after 14', ['has no list of names', '[ha] published'], {**MORE, 'Windows/QtVictoriaIF.dll': MORE['Windows/QtVictoriaIF.dll'][:0x420]}, ['asks']),
@@ -244,7 +255,9 @@ def scene(name):
     (data / 'view.log').write_bytes(RUN_BEFORE)
     (data / 'before.log').write_bytes(b'and the one before it')
     for rec, raw in (seed or {}).items():
-        (d / 'root' / rec if '/' in rec else data / rec).write_bytes(raw)
+        to = d / 'root' / rec if '/' in rec else data / rec
+        to.parent.mkdir(parents=True, exist_ok=True)
+        to.write_bytes(raw)
     args = re.sub(r'\w+\.pem', lambda m: str(out / 'certs' / m[0]), args)
     program = out / 'pkg-test' if '--tls' in args and name != 'https-stranger' else pkg
     args = re.sub(r'(?<=,)(\w+\.png)', lambda m: str(d / m[1]), args)
@@ -328,6 +341,12 @@ def scene(name):
             bad.append(f'the runs before: {({k: v[:9] for k, v in kept.items()})}')
     if name == 'more' and (d / 'root/UH1/CarToHa-names.txt').read_text().split() != sorted(NAMES):
         bad.append('the names are not on the stick')
+    if name == 'find':
+        kept = (d / 'root/UH1/CarToHa-files.txt').read_text()
+        if any(n not in kept.split() for n in MANY + ['PM_Open', 'VFDoorHandler']) or 'SECRET' in kept:
+            bad.append('the names of the files are not on the stick')
+        if (data / 'find-done.txt').read_bytes() != VERSION:
+            bad.append('it is not kept that it was done')
     if name == 'refused' and log.count(': way ') != 9:
         bad.append(f"asked {log.count(': way ')} times, not three rounds of three")
     if name == 'drive':

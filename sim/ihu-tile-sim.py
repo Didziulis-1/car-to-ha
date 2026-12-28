@@ -386,7 +386,7 @@ class TileSim(S.Sim):
 
     def LoadLibraryW(self, name, *_):
         n = self.wstr(name).lower()
-        if 'physicalmemory' in n: self.problem('PhysicalMemory.dll is not to be loaded')
+        if any(x in n for x in ('physicalmemory', 'ipilib', 'iccom_if', 'shm.dll', 'vehiclefunction')): self.problem(f'{n} is not to be loaded')
         if n in self.o.without or (n == APS and not self.o.settings):
             self.last_error = 126
             return 0
@@ -402,15 +402,19 @@ class TileSim(S.Sim):
 
     def FindFirstFileW(self, pattern, fd, *_):
         p = self.wstr(pattern)
-        if not p.startswith('\\') or '\\' in p[1:]:
+        if not p.startswith('\\') or '*' in p.rpartition('\\')[0]:
             raise S.SimError(f'FindFirstFileW({p})')
-        self.found = sorted(self.root.glob(p[1:]))
-        return self.handle(None) if self.FindNextFileW(0, fd) else S.INVALID
+        h = self.handle(None)
+        self.found[h] = sorted(self.root.glob(p[1:].replace('\\', '/')))
+        return h if self.FindNextFileW(h, fd) else S.INVALID
+    found = {}
 
     def FindNextFileW(self, h, fd, *_):
-        if not self.found:
+        if not self.found[h]:
             return 0
-        self.wr(fd + 40, (self.found.pop(0).name + '\0').encode('utf-16-le'))
+        f = self.found[h].pop(0)
+        self.w32(fd, 0x10 if f.is_dir() else 0x80)
+        self.wr(fd + 40, (f.name + '\0').encode('utf-16-le'))
         return 1
 
     def FindClose(self, *_): return 1

@@ -114,6 +114,14 @@ a destination for the car's navigation (it would be the first thing that this ap
   older version. While it is off, the state of `sensor.volvo_log` is `off`; all else is sent as before, and the stick still gets the log. Switched on again, the
   log is sent from there on, without what was noted meanwhile.
 
+## New in 0.9.5
+
+* About 20 seconds after the start, once for each version, the app lists what the unit's own files have names for (`[find] ...`, `src/find.rs`): the functions of
+  `AppSettingLib.dll`, `IPILib.dll`, `iccom_if.dll`, `shm.dll` and `PhysicalMemory.dll`, and the names `VF...Handler` and `Notify...` in `VehicleFunction.exe`, which is said to pass
+  the car's signals on. All names go to the stick as `CarToHa-files.txt`, and up to 1500 of each file to the log.
+* It looks in the usual folders first, then by name in the others, but not on a USB stick. The files are only read: none is loaded, nothing of them is called.
+* Of `\SD1\VFUNC_INFO` only the size is noted, as it may hold something of the driver's.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its

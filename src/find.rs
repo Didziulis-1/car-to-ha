@@ -1,42 +1,187 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Whether the unit has PhysicalMemory.dll, and what its functions are called. On a 3.2 the engine speed was read with it, out of
-//! the memory of another core of the chip. A 3.0 has another chip, so the places in memory known from there are of no use here.
+//! What the unit's own programs could give: the names of the functions in some of its libraries, and of the signal handlers in
+//! VehicleFunction.exe, which is said to pass the car's signals on. Once for each version of the app; the names go to the log
+//! and to the USB stick.
 //!
-//! Only the library's file is looked at, as any other file. It is not loaded, none of its functions is called, and no memory is read.
+//! The files are only looked at as files. Nothing here is loaded or called, and no memory is read. PhysicalMemory.dll, with
+//! which the engine speed was read on a 3.2, is one of them: a 3.0 has another chip, so the places known from there are of no use.
 
-use alloc::{format, string::String, vec};
-use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use alloc::{collections::{BTreeSet, VecDeque}, format, string::{String, ToString}, vec, vec::Vec};
+use core::cell::RefCell;
+use core::ffi::c_void;
 
-use crate::{more, telemetry::{source, Source}};
+use crate::{more, telemetry::{source, Source}, unit};
 
 extern "C" {
-    /// place: 0 the folder Windows, 1 where the car's library is. -2: no such file, or no such place; -1: it is there, but cannot be read.
-    fn ihu_x_look_for(place: i32, bytes: *mut u8, n: u32) -> i32;
+    /// The size, or -2: there is no such file, or below -9: it does not open, with error -9 - n. With n, bytes from there on.
+    fn ihu_x_file(path: *const u16, attributes: *mut u32, from: u32, bytes: *mut u8, n: u32) -> i32;
+    /// Tells of each thing in a folder. How many there were, or -1.
+    fn ihu_x_list(pattern: *const u16, tell: extern "C" fn(*mut c_void, *const u16, u32), to: *mut c_void) -> i32;
+    /// The folder of the car's library, with the last backslash. Its length, or 0.
+    fn ihu_x_victoria_folder(path: *mut u16, n: u32) -> i32;
 }
-const LONGEST: i32 = 4 << 20;
-const MOST_NAMES: usize = 400;
-static DONE: AtomicBool = AtomicBool::new(false);
 
-/// Call on every beat. Once in a run, after all that matters more.
-pub fn beat(log: &dyn Fn(&str)) {
-    if source() != Source::Car || !more::done() || DONE.swap(true, Relaxed) { return }
-    let mut found = false;
-    for place in 0..2 {
-        let size = unsafe { ihu_x_look_for(place, core::ptr::null_mut(), 0) };
-        if size == -2 { continue }
-        found = true;
-        if !(1..=LONGEST).contains(&size) { log(&format!("[find] PhysicalMemory.dll is there, but cannot be read: {size}")); continue }
-        let mut file = vec![0u8; size as usize];
-        if unsafe { ihu_x_look_for(place, file.as_mut_ptr(), size as u32) } != size { log("[find] PhysicalMemory.dll was not read whole"); continue }
-        let Some(names) = more::exports(&file) else { log("[find] PhysicalMemory.dll has no list of names"); continue };
-        log(&format!("[find] PhysicalMemory.dll: {size} bytes, {} names", names.len()));
+const LIBRARIES: [&str; 5] = ["AppSettingLib.dll", "IPILib.dll", "iccom_if.dll", "shm.dll", "PhysicalMemory.dll"];
+const PROGRAM: &str = "VehicleFunction.exe";
+/// May hold something of the driver's: only whether it is there, and how large.
+const KEPT: &str = "\\SD1\\VFUNC_INFO";
+const DONE: &str = "find-done.txt";
+const NAMES: &str = "file-names.txt"; // the host copies it to the stick
+const LONGEST: i32 = 4 << 20;
+const BLOCK: usize = 32 << 10;
+const MOST_LOGGED: usize = 1500;
+const MOST_FOUND: usize = 3000;
+const FOLDER: u32 = 0x10;
+
+struct Find { began: bool, lines: VecDeque<String>, finish: bool }
+struct Shared(RefCell<Find>);
+unsafe impl Sync for Shared {} // the GUI thread only
+static FIND: Shared = Shared(RefCell::new(Find { began: false, lines: VecDeque::new(), finish: false }));
+
+fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+fn look(path: &str) -> (i32, u32) {
+    let mut attributes = 0;
+    (unsafe { ihu_x_file(wide(path).as_ptr(), &mut attributes, 0, core::ptr::null_mut(), 0) }, attributes)
+}
+fn read(path: &str, from: u32, to: &mut [u8]) -> bool {
+    unsafe { ihu_x_file(wide(path).as_ptr(), &mut 0, from, to.as_mut_ptr(), to.len() as u32) >= 0 }
+}
+
+/// What is in a folder: the names, and which are folders.
+fn list(folder: &str) -> Option<Vec<(String, bool)>> {
+    extern "C" fn tell(to: *mut c_void, name: *const u16, attributes: u32) {
+        let n = (0..260).take_while(|i| unsafe { *name.add(*i) } != 0).count();
+        let name = String::from_utf16_lossy(unsafe { core::slice::from_raw_parts(name, n) });
+        let all = unsafe { &mut *(to as *mut Vec<(String, bool)>) };
+        if name != "." && name != ".." && all.len() < 5000 { all.push((name, attributes & FOLDER != 0)) }
+    }
+    let mut all: Vec<(String, bool)> = Vec::new();
+    let n = unsafe { ihu_x_list(wide(&format!("{folder}*")).as_ptr(), tell, &mut all as *mut _ as *mut c_void) };
+    (n >= 0).then_some(all)
+}
+
+/// Where the files are: in the two usual folders, else the first of that name, not deep down and not on a USB stick.
+fn places() -> Vec<(&'static str, Option<String>)> {
+    let mut usual = vec!["\\Windows\\".to_string()];
+    let mut own = [0u16; 300];
+    let n = unsafe { ihu_x_victoria_folder(own.as_mut_ptr(), own.len() as u32) };
+    if n > 0 { usual.push(String::from_utf16_lossy(&own[..n as usize])) }
+    let mut all: Vec<_> = LIBRARIES.into_iter().chain([PROGRAM])
+        .map(|name| (name, usual.iter().map(|f| format!("{f}{name}")).find(|p| look(p).0 != -2))).collect();
+    let (mut folders, mut seen) = (VecDeque::from([("\\".to_string(), 0)]), 0);
+    while let Some((folder, deep)) = folders.pop_front() {
+        if seen > 10_000 || all.iter().all(|a| a.1.is_some()) { break }
+        for (name, is_folder) in list(&folder).unwrap_or_default() {
+            seen += 1;
+            if is_folder {
+                let stick = deep == 0 && name.get(..2).is_some_and(|s| s.eq_ignore_ascii_case("UH"));
+                if !stick && deep < 4 && folders.len() < 1000 { folders.push_back((format!("{folder}{name}\\"), deep + 1)) }
+            } else if let Some(a) = all.iter_mut().find(|a| a.1.is_none() && a.0.eq_ignore_ascii_case(&name)) { a.1 = Some(format!("{folder}{name}")) }
+        }
+    }
+    all
+}
+
+/// The names of handlers and of what is told, among the texts of a program: one byte a letter, or two.
+#[derive(Default)]
+struct Texts { runs: [String; 3], last: u8, at: usize, found: BTreeSet<String> }
+impl Texts {
+    fn letter(&mut self, run: usize, b: Option<u8>) {
+        match b {
+            Some(b) => if self.runs[run].len() < 200 { self.runs[run].push(b as char) },
+            None => {
+                let s = core::mem::take(&mut self.runs[run]);
+                let after = |start: &str| s.find(start).filter(|i| s.as_bytes().get(i + start.len()).is_some_and(|b| b.is_ascii_uppercase())).map(|i| &s[i..]);
+                let name = after("VF").filter(|n| n.contains("Handler")).or_else(|| after("Notify"));
+                if let Some(n) = name { if self.found.len() < MOST_FOUND { self.found.insert(n.into()); } }
+            }
+        }
+    }
+    fn take(&mut self, bytes: &[u8]) {
+        let good = |b: u8| (b.is_ascii_alphanumeric() || b == b'_').then_some(b);
+        for &b in bytes {
+            self.letter(0, good(b));
+            self.letter(1 + self.at % 2, if b == 0 { good(self.last) } else { None });
+            self.last = b;
+            self.at += 1;
+        }
+    }
+    fn end(mut self) -> BTreeSet<String> { for i in 0..3 { self.letter(i, None) } self.found }
+}
+
+fn names_of(name: &str, path: &str, size: i32) -> Result<Vec<String>, &'static str> {
+    if name == PROGRAM {
+        let (mut texts, mut buf, mut from) = (Texts::default(), vec![0u8; BLOCK], 0);
+        while from < size as usize {
+            let n = BLOCK.min(size as usize - from);
+            if !read(path, from as u32, &mut buf[..n]) { return Err("was not read whole") }
+            texts.take(&buf[..n]);
+            from += n;
+        }
+        return Ok(texts.end().into_iter().collect());
+    }
+    if size > LONGEST { return Err("is too large") }
+    let mut file = Vec::new();
+    if file.try_reserve_exact(size as usize).is_err() { return Err("is too large for the memory") }
+    file.resize(size as usize, 0u8);
+    if !read(path, 0, &mut file) { return Err("was not read whole") }
+    Ok(more::exports(&file).ok_or("has no list of names")?.into_iter().map(String::from).collect())
+}
+
+/// On another thread, as it takes a while. The lines for the log, and all names for the stick.
+fn search() -> (Vec<String>, String) {
+    let (mut lines, mut all) = (Vec::new(), format!("Car to HA {}: the names in the unit's files\r\n\r\n", env!("CARGO_PKG_VERSION")));
+    for (name, path) in places() {
+        let Some(path) = path else { lines.push(format!("{name}: this unit does not have it")); continue };
+        let (size, attributes) = look(&path);
+        if size <= 0 { lines.push(format!("{path}: attributes {attributes:x}, cannot be read: {size}")); continue }
+        let names = match names_of(name, &path, size) {
+            Ok(n) => n,
+            Err(why) => { lines.push(format!("{path}: attributes {attributes:x}, {size} bytes, {why}")); continue }
+        };
+        let head = format!("{path}: attributes {attributes:x}, {size} bytes, {} names", names.len());
+        all.push_str(&format!("== {head}\r\n{}\r\n\r\n", names.join("\r\n")));
+        lines.push(head);
         let mut line = String::new();
-        for name in names.iter().take(MOST_NAMES) {
-            if !line.is_empty() && line.len() + name.len() > 300 { log(&format!("[find] {line}")); line.clear() }
+        for name in names.iter().take(MOST_LOGGED) {
+            if !line.is_empty() && line.len() + name.len() > 300 { lines.push(core::mem::take(&mut line)) }
             if !line.is_empty() { line.push(' ') }
             line.push_str(name);
         }
-        if !line.is_empty() { log(&format!("[find] {line}")) }
+        if !line.is_empty() { lines.push(line) }
+        if names.len() > MOST_LOGGED { lines.push(format!("and {} more, on the stick only", names.len() - MOST_LOGGED)) }
     }
-    if !found { log("[find] PhysicalMemory.dll: this unit does not have it") }
+    lines.push(match look(KEPT) {
+        (-2, _) => format!("{KEPT}: this unit does not have it"),
+        (_, a) if a & FOLDER != 0 => format!("{KEPT}: a folder with {} things in it", list(&format!("{KEPT}\\")).map_or(0, |l| l.len())),
+        (size, a) => format!("{KEPT}: attributes {a:x}, {size} bytes"),
+    });
+    (lines, all)
+}
+
+/// Call on every beat. After all that matters more.
+pub fn beat(log: &dyn Fn(&str)) {
+    if source() != Source::Car || !more::done() { return }
+    let mut f = FIND.0.borrow_mut();
+    let version = env!("CARGO_PKG_VERSION");
+    if !f.began {
+        f.began = true;
+        if unit::read(DONE).is_some_and(|b| b == version.as_bytes()) { log("[find] was done in a run before: CarToHa-files.txt on the stick"); return }
+        log("[find] looks for the unit's files");
+        let started = unit::background(|_| search(), |news| if let unit::News::Done((lines, all)) = news {
+            unit::write(NAMES, all.as_bytes());
+            let mut f = FIND.0.borrow_mut();
+            f.lines = lines.into();
+            f.finish = true;
+        });
+        if started.is_none() { log("[find] no thread for it") }
+        return;
+    }
+    // a few at a time, so that the screen does not wait for the log
+    for _ in 0..3 { if let Some(l) = f.lines.pop_front() { log(&format!("[find] {l}")) } }
+    if f.finish && f.lines.is_empty() {
+        f.finish = false;
+        unit::write(DONE, version.as_bytes());
+        log("[find] done");
+    }
 }

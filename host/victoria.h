@@ -44,8 +44,10 @@ int ihu_x_victoria_satellites(void);
  * struct: calls a method that returns a struct; how many bytes it wrote, at most n of them into out.
  * number: calls a method that returns what fits a register. */
 int ihu_x_victoria_file(uint8_t *bytes, uint32_t n);
-/* The file of PhysicalMemory.dll, never loaded: src/find.rs */
-int ihu_x_look_for(int place, uint8_t *bytes, uint32_t n);
+/* The unit's files, never loaded: src/find.rs says what these give. */
+int ihu_x_file(const uint16_t *path, uint32_t *attributes, uint32_t from, uint8_t *bytes, uint32_t n);
+int ihu_x_list(const uint16_t *pattern, void (*tell)(void *, const uint16_t *, uint32_t), void *to);
+int ihu_x_victoria_folder(uint16_t *path, uint32_t n);
 void *ihu_x_victoria_object(const uint16_t *get_instance, const uint16_t *initialize);
 void *ihu_x_victoria_function(const uint16_t *name);
 int ihu_x_victoria_struct(void *object, void *function, uint8_t *out, uint32_t n);
