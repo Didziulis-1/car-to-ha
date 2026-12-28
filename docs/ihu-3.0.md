@@ -58,9 +58,30 @@ original's was a guess, marked as one. No code of theirs is used here. The firew
 * **Last parked**: the time of the last movement, sent within some seconds after the car has stood for 20. A long red light looks the same until the car goes on.
 * **An address from before** is used only with https: whoever has it now would have to show the server's certificate.
 
+## New in 0.9.0
+
+Three ideas are from nis057489's [Volvo Remote Access](https://github.com/nis057489/volvo-remote-access), which reports to a server of its own. No code
+is from there: its car app is under the PolyForm Noncommercial License, which does not go together with this app's GPL.
+
+* **More often while driving**, so that the place where the car is parked has arrived before the phone, and the internet with it, leaves the car.
+* **The raw values go to Home Assistant** (`sensor.volvo_car_values`): `car` is what the log calls `car=`, `extra` is `extra=`. They hold no place.
+* **`AppSettingLib.dll`** has the fuel used and the tyres on a 3.2. Whether a 3.0 has it is not known. It is asked last, about 20 seconds after
+  the start, and not any more if the app has ended twice while asking. In the log: `[set] ...`. Units and scale are not known: do not read the tyre values as pressures.
+
+And `running_min` of `sensor.volvo_app` counts the minutes since the start. As it changes each minute, the time of its last change is when the app was last heard of:
+that shows how long it goes on after the car is locked.
+
+**The log goes to Home Assistant too** (`sensor.volvo_log`, `src/journal.rs`): the state is the newest line, the attribute `text` has all new ones, and the history
+has those before. Lines noted offline or just before a crash are sent once there is a connection. Left out are those that repeat all the time: every position, every
+change of the raw bytes, the drawing speed, and sendings that went well in under three seconds. The files on the stick have all of it. The log and the app's
+state are sent without a position as well, as that is when they are needed.
+
+Not taken over: past positions sent later (Home Assistant's `/api/states` takes only what is so now), the way through a VPN app (the server is reached by https), and
+a destination for the car's navigation (it would be the first thing that this app tells the car to do).
+
 ## Finding the gear
 
-Parked, with a USB stick plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its
+Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its
 address in numbers, such as `192.168.1.10`: names like `homeassistant.local` are not found.
 
 Write `CarToHa.txt` on a PC, with the lines `server = https://...` and `token = ...`, and put it at the top of the stick, not into a folder. Delete it from the stick

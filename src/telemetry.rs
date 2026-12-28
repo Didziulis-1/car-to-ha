@@ -76,7 +76,10 @@ pub struct Telemetry {
     /// The driver's door is open.
     pub door: Option<bool>,
     pub raw_car: Option<[u8; 40]>,
+    pub raw_extra: Option<[u8; 14]>,
     pub raw_gnss: Option<[u8; 24]>,
+    /// src/settings.rs
+    pub settings: Option<crate::settings::Values>,
 }
 
 impl Telemetry {
@@ -242,6 +245,13 @@ fn door(extra: &[u8; 14]) -> Option<bool> {
     match extra[0] { 1 => Some(true), 2 => Some(false), _ => None }
 }
 
+/// Where the car is, in degrees.
+pub fn place_now() -> Option<(f64, f64)> {
+    let mut g = [0u8; 24];
+    if source() != Source::Car || unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } == 0 { return None }
+    place(&g)
+}
+
 /// The trip that is under way, or the last one.
 pub fn trip() -> trip::Report { WATCH.0.borrow().trip.report }
 pub fn set_trip(r: trip::Report) { WATCH.0.borrow_mut().trip.report = r }
@@ -253,7 +263,8 @@ fn sample_live() -> Telemetry {
     let mut car = [0u8; 40];
     if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car); t.range_km = range(&car) }
     let mut extra = [0u8; 14];
-    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.door = door(&extra) }
+    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.raw_extra = Some(extra); t.door = door(&extra) }
+    t.settings = crate::settings::values();
     let mut g = [0u8; 24];
     if unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } != 0 {
         t.position = place(&g);

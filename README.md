@@ -22,8 +22,13 @@ drive from one car; what is new since then has run in the simulator only.** The 
 - Also sends the range (`sensor.volvo_range`, a test until it has been compared with the driver display), the driver's door
   (`binary_sensor.volvo_driver_door`), the trip (`sensor.volvo_trip_distance`, `sensor.volvo_trip_time`), when the car last came to
   stand (`sensor.volvo_last_parked`), and how the app itself is doing (`sensor.volvo_app`: on the screen or hidden, its version, how
-  many sends failed in each, the longest gap). These go out when they change.
-- Sends only what the car tells. Without the car's interface it shows and sends nothing. A make-believe drive for the PC
+  many sends failed in each, the longest gap, the minutes since it was started). These go out when they change.
+- `sensor.volvo_car_values` has the car's bytes as they are, and the fuel use and tyre values if the unit gives them. What most of them
+  mean is not known. Open a door or refuel, and its history shows which one changed.
+- Tells where the car is every ten seconds while it drives, and every thirty while it stands (at home, over `http`, always every ten).
+- `sensor.volvo_log` has the app's log, in Home Assistant's history, so that no USB stick is needed to read it: new lines with each sending, and
+  what was noted offline or before a crash as soon as there is a connection. It has no position, token or address. Its `text` is in UTC.
+- Sends only what the car tells. Without the car's interface it shows no values, and sends only its log and its own state. A make-believe drive for the PC
   runs only if the data folder has a file `demo.txt`.
 
 ## Set up
@@ -71,7 +76,7 @@ without a car or a server.
 
 - `src/` — the Rust app: `telemetry.rs` (the typed snapshot + simulator source), `sys/net.rs` (a no_std
   TCP client bound to the unit's winsock, `WS2.dll`), `http.rs` (a no_std HTTP/1.1 client), `ha.rs` (the
-  Home Assistant client), `trip.rs` (the trip), `lib.rs` (the Slint side), `unit.rs` (threads and saved files).
+  Home Assistant client), `trip.rs` (the trip), `more.rs` and `settings.rs` (what else the unit gives), `lib.rs` (the Slint side), `unit.rs` (threads and saved files).
 - `host/` — the thin C++ that Rust runs on: the Slint/Qt host and `victoria.{h,cpp}`, the only part that
   must be C++ (it drives `QtVictoriaIF`'s C++ classes and GNSS callback). Everything else is Rust.
 - `ui/` — the Slint screens. `sdk/` — the vendored OpenIHU SDK. `sim/`, `tests/` — the PC simulator.

@@ -13,8 +13,10 @@ slint::include_modules!();
 #[allow(dead_code)] mod sys;
 #[allow(dead_code)] mod http;
 mod ha;
+mod journal;
 mod more;
 mod motion;
+mod settings;
 mod trip;
 
 const SCALE: f32 = 1.4; // as in build.rs
@@ -377,7 +379,7 @@ struct Sent { sum: u32, when: u32, entity: String }
 struct ToHa { sent: Vec<Sent>, health: ha::Health }
 struct Told(RefCell<ToHa>);
 unsafe impl Sync for Told {} // the GUI thread only
-static TOLD: Told = Told(RefCell::new(ToHa { sent: Vec::new(), health: ha::Health { shown: false, failed_shown: 0, failed_hidden: 0, last_failure: String::new(), longest_gap_s: 0 } }));
+static TOLD: Told = Told(RefCell::new(ToHa { sent: Vec::new(), health: ha::Health { shown: false, failed_shown: 0, failed_hidden: 0, last_failure: String::new(), longest_gap_s: 0, running_min: 0 } }));
 const AGAIN_MS: u32 = 600_000;
 
 fn is_new(i: &ha::Item) -> bool {
@@ -408,6 +410,18 @@ fn keep() {
 /// After a lost connection, and after news such as the car having been parked.
 const AGAIN_SOON_MS: u32 = 5000;
 
+/// Out on the internet it is somebody's data plan, so every thirty seconds is enough for a car that stands. One that drives tells
+/// more often: the place where it is parked should have arrived before the phone, and with it the internet, leaves the car.
+const STANDING_MS: u32 = 30_000;
+const DRIVING_MS: u32 = 10_000;
+const MOVED_M: f64 = 25.0;
+struct Place(Cell<Option<(f64, f64)>>);
+unsafe impl Sync for Place {} // the GUI thread only
+static ARRIVED: Place = Place(Cell::new(None)); // the last one that Home Assistant has taken
+fn has_moved() -> bool {
+    match (telemetry::place_now(), ARRIVED.0.get()) { (Some(a), Some(b)) => trip::metres_between(a, b) >= MOVED_M, (a, _) => a.is_some() }
+}
+
 /// Publishes the telemetry to Home Assistant on a cadence, from a worker thread (the network
 /// blocks). Does nothing until the app is set up (no "ha" config). Runs even while the tile is
 /// closed, so the car keeps reporting.
@@ -418,23 +432,28 @@ fn publish_tick() {
     let t = now();
     if telemetry::news() { SOON.store(true, Relaxed) }
     let wait = if SOON.load(Relaxed) { AGAIN_SOON_MS } else { EVERY.load(Relaxed) };
-    if LAST.load(Relaxed) != 0 && t.wrapping_sub(LAST.load(Relaxed)) < wait { return }
+    let gone = t.wrapping_sub(LAST.load(Relaxed));
+    // not after a failure: that has its own pace, below
+    if LAST.load(Relaxed) != 0 && gone < wait && !(gone >= DRIVING_MS && HA_FAILS.load(Relaxed) == 0 && has_moved()) { return }
     if BUSY.load(Relaxed) { return }
     let Some(cfg) = ha::Config::active() else { return };
-    let every = if cfg.server().1 { 30_000 } else { 10_000 }; // out on the internet it is somebody's data plan
+    let every = if cfg.server().1 { STANDING_MS } else { DRIVING_MS };
     EVERY.store(every, Relaxed);
     let snap = telemetry::sample();
+    let place = snap.position;
+    TOLD.0.borrow_mut().health.running_min = t.wrapping_sub(STARTED.load(Relaxed)) / 60_000;
     LAST.store(t.max(1), Relaxed);
     SOON.store(false, Relaxed);
     keep();
-    if snap.is_empty() { HA_PUBLISH.store(4, Relaxed); return }
+    let empty = snap.is_empty(); // the log and the app's state go out all the same: they may say why
     BUSY.store(true, Relaxed);
     HA_PUBLISH.store(1, Relaxed);
     let asked = cfg.clone();
     let items: Vec<ha::Item> = ha::items(&cfg, &snap, &telemetry::trip(), &TOLD.0.borrow().health).into_iter().filter(is_new).collect();
     let sending = items.clone();
+    let (journal, end) = journal::next(&cfg);
     log("[ha] sending");
-    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending), move |news| {
+    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending, &journal), move |news| {
         if let unit::News::Done(r) = news {
             BUSY.store(false, Relaxed);
             match r {
@@ -442,8 +461,8 @@ fn publish_tick() {
                     let last = HA_WHEN.load(Relaxed);
                     if last != 0 { let h = &mut TOLD.0.borrow_mut().health; h.longest_gap_s = h.longest_gap_s.max(now().wrapping_sub(last) / 1000) }
                     HA_FAILS.store(0, Relaxed);
-                    if same_server(&asked) { have_sent(&items) }
-                    HA_PUBLISH.store(2, Relaxed); HA_WHEN.store(now().max(1), Relaxed); WAY_WORKED.store(true, Relaxed); WAY_ROUNDS.store(0, Relaxed); log(&format!("[ha] published after {} ms", now().wrapping_sub(t)));
+                    if same_server(&asked) { have_sent(&items); ARRIVED.0.set(place.or(ARRIVED.0.get())); journal::taken(end) }
+                    HA_PUBLISH.store(if empty { 4 } else { 2 }, Relaxed); HA_WHEN.store(now().max(1), Relaxed); WAY_WORKED.store(true, Relaxed); WAY_ROUNDS.store(0, Relaxed); log(&format!("[ha] published after {} ms", now().wrapping_sub(t)));
                 }
                 Err(e) => {
                     HA_WHY.store(why(&e), Relaxed);
@@ -466,10 +485,10 @@ fn publish_tick() {
     if started.is_none() { BUSY.store(false, Relaxed); HA_PUBLISH.store(3, Relaxed); }
 }
 
+static STARTED: AtomicU32 = AtomicU32::new(0);
 /// Brings the news of second threads, also while the tile is closed.
 #[no_mangle] pub extern "C" fn app_poll() {
     static BEAT: AtomicU32 = AtomicU32::new(0);
-    static STARTED: AtomicU32 = AtomicU32::new(0);
     let t = now();
     if STARTED.load(Relaxed) == 0 { STARTED.store(t.max(1), Relaxed) }
     let before = BEAT.swap(t.max(1), Relaxed);
@@ -477,6 +496,7 @@ fn publish_tick() {
     telemetry::settle();
     if let Some(line) = telemetry::watch() { log(&line) }
     more::beat(STARTED.load(Relaxed), &|s| log(s));
+    settings::beat(&|s| log(s));
     test_tick();
     publish_tick();
     unit::poll()

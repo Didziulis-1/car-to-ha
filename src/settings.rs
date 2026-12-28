@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! The fuel used, the tyres and the units, from another library of the unit, AppSettingLib.dll. That it has them is a finding of
+//! nis057489's Volvo Remote Access, from a 3.2. Whether a 3.0 has them, and what the numbers mean, is not known.
+//!
+//! As with src/more.rs, asking may end the app. So it comes last, and not any more after two starts at which it did not go well.
+
+use alloc::{format, string::String};
+use core::cell::Cell;
+
+use crate::{more, telemetry::{now, source, Source}, unit};
+
+extern "C" {
+    fn ihu_x_settings_open() -> i32;
+    fn ihu_x_settings_read(out: *mut i32);
+}
+
+pub const NAMES: [&str; 11] = ["fuel_average", "fuel_now", "fuel_unit", "speed_unit", "distance_unit", "temperature_unit", "temperature_driver", "tyre_0", "tyre_1", "tyre_2", "tyre_3"];
+pub type Values = [i32; 11];
+const NONE: i32 = i32::MIN;
+const TRIES: &str = "set-tries.txt";
+const WELL_MS: u32 = 8000;
+const EVERY_MS: u32 = 5000;
+
+#[derive(Clone, Copy)]
+struct State { stage: u8, began: u32, looked: u32, values: Option<Values>, lines: u32 }
+struct Shared(Cell<State>);
+unsafe impl Sync for Shared {} // the GUI thread only
+static STATE: Shared = Shared(Cell::new(State { stage: 0, began: 0, looked: 0, values: None, lines: 0 }));
+
+pub fn values() -> Option<Values> { STATE.0.get().values }
+
+/// "name":number, with a comma between them
+pub fn json(v: &Values) -> String {
+    let mut s = String::new();
+    for (name, n) in NAMES.iter().zip(v).filter(|(_, n)| **n != NONE) {
+        if !s.is_empty() { s.push(',') }
+        s.push_str(&format!("\"{name}\":{n}"));
+    }
+    s
+}
+
+/// Call on every beat.
+pub fn beat(log: &dyn Fn(&str)) {
+    let (mut s, t) = (STATE.0.get(), now());
+    match s.stage {
+        0 if source() == Source::Car && more::done() => {
+            let version = env!("CARGO_PKG_VERSION");
+            let tries = [2, 1].into_iter().find(|n| unit::read(TRIES).is_some_and(|b| b == format!("{version} {n}").as_bytes())).unwrap_or(0);
+            s.stage = 3;
+            if tries == 2 { log("[set] left out: it did not go well twice") } else {
+                unit::write(TRIES, format!("{version} {}", tries + 1).as_bytes());
+                log("[set] asks AppSettingLib.dll"); // the last line, should it end the app
+                if unsafe { ihu_x_settings_open() } == 1 { (s.stage, s.began, s.looked) = (1, t, t.wrapping_sub(EVERY_MS)) } else { unit::write(TRIES, b"none"); }
+            }
+        }
+        1 if s.values.is_some() && t.wrapping_sub(s.began) >= WELL_MS => {
+            unit::write(TRIES, b"well");
+            log("[set] goes well");
+            s.stage = 2;
+        }
+        _ => {}
+    }
+    if (1..=2).contains(&s.stage) && t.wrapping_sub(s.looked) >= EVERY_MS {
+        s.looked = t;
+        let mut v = [NONE; 11];
+        unsafe { ihu_x_settings_read(v.as_mut_ptr()) }
+        if s.values != Some(v) && s.lines < 1000 { s.lines += 1; log(&format!("[set] {}", json(&v))) }
+        s.values = Some(v);
+    }
+    STATE.0.set(s);
+}

@@ -282,6 +282,23 @@ static void link(void *from, const char *signal, TileShell *to, const char *slot
 /* ---- called by the app ---- */
 
 extern "C" void host_log(const wchar_t *s) { ihu_log(L"%s", s); }
+extern "C" int host_log_run(void) { return g_run; }
+extern "C" int host_log_read(int back, unsigned from, void *bytes, unsigned n)
+{
+  wchar_t path[320];
+  DWORD got = 0;
+  run_path(path, back);
+  HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if (f == INVALID_HANDLE_VALUE) return -1;
+  int size = (int)GetFileSize(f, 0);
+  if (size > (int)from) {
+    SetFilePointer(f, (LONG)from, 0, FILE_BEGIN);
+    unsigned want = (unsigned)size - from < n ? (unsigned)size - from : n;
+    if (!ReadFile(f, bytes, want, &got, 0) || got != want) size = -1;
+  }
+  CloseHandle(f);
+  return size;
+}
 extern "C" void host_full_screen(void) { ihu_log(L"[host] asking for full screen"); if (sysui) ivi.full_screen(sysui); }
 extern "C" void host_fail(void) { copy_log(); TerminateProcess((HANDLE)66 /* GetCurrentProcess() on CE */, 3); for (;;) Sleep(1000); }
 

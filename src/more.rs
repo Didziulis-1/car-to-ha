@@ -101,6 +101,9 @@ fn find(log: &dyn Fn(&str)) -> Vec<Reader> {
     readers
 }
 
+/// It has gone well, or is left out.
+pub fn done() -> bool { MORE.0.borrow().state >= 2 }
+
 /// Call on every beat.
 pub fn beat(started: u32, log: &dyn Fn(&str)) {
     if source() != Source::Car { return }

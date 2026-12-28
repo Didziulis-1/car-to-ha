@@ -49,6 +49,12 @@ void *ihu_x_victoria_function(const uint16_t *name);
 int ihu_x_victoria_struct(void *object, void *function, uint8_t *out, uint32_t n);
 uint32_t ihu_x_victoria_number(void *object, void *function);
 
+/* For src/settings.rs: another library of the unit. open: 1 if it can be read. read: SETTINGS_LEN numbers, SETTINGS_NONE for
+ * those this unit does not have. The GUI thread only. */
+enum { SETTINGS_LEN = 11, SETTINGS_NONE = -2147483647 - 1 };
+int ihu_x_settings_open(void);
+void ihu_x_settings_read(int32_t *out);
+
 /* Latest GNSS fix delivered to the callback (QVICIFLocation vtable slot 1): VICTORIA_GNSS_LEN raw bytes,
  * i32 longitude @0 and i32 latitude @4 in thousandths of an arcsecond, then fields not known for sure.
  * Returns a number that is another one for every fix; 0 means "no fix yet / unavailable". */

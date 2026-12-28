@@ -15,6 +15,9 @@ void screen_draw(void);
 int host_write(const wchar_t *name, const void *bytes, unsigned n);  /* 1 if all of it is written */
 int host_read(const wchar_t *name, void *bytes, unsigned n);         /* the file's size, or -1; reads n bytes at most */
 int host_stick_read(const wchar_t *name, void *bytes, unsigned n);   /* the same from the top of a USB stick */
+/* the log files, for src/journal.rs: this run's number, 0 to 4, and a piece of the log of so many runs back. The file's size, or -1. */
+int host_log_run(void);
+int host_log_read(int back, unsigned from, void *bytes, unsigned n);
 int host_thread(DWORD (*work)(void *), void *arg);
 /* permit.cpp: leave to go onto the network, on the GUI thread */
 int host_permit(int way, const char *host, int port, int tls, const uint32_t *ips, int n);

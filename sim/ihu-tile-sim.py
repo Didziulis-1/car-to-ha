@@ -36,6 +36,7 @@ import glfw  # noqa: E402
 PLACES = {2: (0, 0, 0, 0, 0, 0, 2), 3: (8, 320, 748, 576, 8, 499, 3), 4: (10, 56, 748, 856, 10, 56, 4)}
 QT, IVI = ('qt5core.dll', 'qt5gui.dll', 'qt5quick.dll', 'qt5qml.dll'), 'iviextension.dll'
 VIC = 'qtvictoriaif.dll'
+APS = 'appsettinglib.dll'
 GL_SET = {'viewport': (0xBA2, 4), 'program': (0x8B8D, 1), 'array buffer': (0x8894, 1), 'texture unit': (0x84E0, 1),
           'texture': (0x8069, 1), 'unpack alignment': (0xCF5, 1)}
 
@@ -131,6 +132,9 @@ class TileSim(S.Sim):
             return self.o.real_net and getattr(self, 'net_' + name, None) or getattr(self, 'ws2_' + name, None)
         if dll == VIC and self.o.car:
             return getattr(self, 'v_' + name.split('@@')[0].lstrip('?').replace('@', '_'), None) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
+        if dll == APS:
+            short = {'??0': 'make', '??1': 'unmake'}.get(name[:3]) or name.split('@')[0].lstrip('?')
+            return getattr(self, 's_' + short, None) if short not in self.o.no_export else None
         if dll == 'iphlpapi.dll': return getattr(self, 'i_' + name, None)
         if dll == 'fwpuclnt.dll': return getattr(self, 'f_' + name, None)
         if dll in QT or dll == IVI:
@@ -229,7 +233,7 @@ class TileSim(S.Sim):
             n = int((re.search(rb'(?i)content-length: *(\d+)', head) or [0, 0])[1])
             get, admin = head.startswith(b'GET '), re.match(rb'POST /api/(states|template)', head)
             if get and n: self.problem('a GET with a body')
-            status = 401 if admin and self.o.not_admin else self.o.http
+            status = 401 if admin and self.o.not_admin else self.o.log_status if b'_log HTTP' in head and self.o.http == 200 else self.o.http
             body = b'{"message":"API running."}' if get and not self.o.other_server else b'{"a":1}'
             if len(rest) < n: break
             print('sim: sent', (head + b' |  | ' + rest[:n]).decode().replace('\r\n', ' | '))
@@ -298,6 +302,22 @@ class TileSim(S.Sim):
         if self.o.more_crash: raise S.GuestExit(5)
         if this != self._vstat or not self._stat_ready: self.problem('GetIgnition: not on its object')
         return 3
+    # ---- AppSettingLib.dll, with --settings: an object that the caller makes room for, and that writes more than one would think
+    def s_make(self, this, *_):
+        if this % 8: self.problem('the settings object is not aligned')
+        self.wr(this, b'\x5E' * 600); self._aps = this; return this
+    def s_unmake(self, this, *_): self.aps(this); self._aps = None; return 0
+    def aps(self, this):
+        if this != getattr(self, '_aps', None): self.problem('a setting is asked of something else than the object')
+        if self.o.more_crash: raise S.GuestExit(5)
+    def s_GetAvgFuelConsumption(self, this, *_): self.aps(this); return 78
+    def s_GetCurrentFuelConsumption(self, this, *_): self.aps(this); return -1 & 0xFFFFFFFF
+    def s_GetFuelConsumptionUnit(self, this, *_): self.aps(this); return 0xABCDEF02      # a byte: the rest is rubbish
+    def s_GetSpeedUnit(self, this, *_): self.aps(this); return 0xABCDEF00
+    def s_GetDistanceLongUnit(self, this, *_): self.aps(this); return 0xABCDEF01
+    def s_GetTempUnit(self, this, *_): self.aps(this); return 0xABCDEF00
+    def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCDFFFB               # a short, -5
+    def s_GetTirePressure(self, this, which, *_): self.aps(this); return 0xABCDEF00 | 10 + which
     def fixes(self):
         """a position every second, from a car that stands or goes straight on"""
         if self.now() < getattr(self, 'next_fix', 1e9): return
@@ -366,7 +386,7 @@ class TileSim(S.Sim):
 
     def LoadLibraryW(self, name, *_):
         n = self.wstr(name).lower()
-        if n in self.o.without:
+        if n in self.o.without or (n == APS and not self.o.settings):
             self.last_error = 126
             return 0
         self.mods[0x5000 + len(self.mods)] = n
@@ -673,6 +693,8 @@ def main():
     ap.add_argument('--real-net', metavar='NAME', help='https goes to this server over the real network, and nowhere else')
     ap.add_argument('--not-admin', action='store_true')
     ap.add_argument('--other-server', action='store_true')
+    ap.add_argument('--settings', action='store_true', help='the unit has AppSettingLib.dll')
+    ap.add_argument('--log-status', type=int, default=200, help='what the log is answered with')
     ap.add_argument('--more-crash', action='store_true')
     ap.add_argument('--car-size', type=int, default=40, help='bytes that its GetInfo writes')
     ap.add_argument('--car-crash', action='store_true', help='it ends the program')

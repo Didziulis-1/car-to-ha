@@ -88,7 +88,7 @@ static void *proc(void *dll, const char *name)
  * version may write more, over whatever lies behind. So the unit writes into this, which has plenty of room, and only then
  * is the part that is expected handed on. The GUI thread only. */
 enum { ROOM = 8192 };
-static uint32_t g_room[ROOM / 4];
+static uint32_t g_room[ROOM / 4] __attribute__((aligned(8)));
 
 /* How many bytes it writes: the last one that differs from the filling, with two fillings, as one may be the value itself. */
 static int written(void *object, fn_getinfo get)
@@ -207,6 +207,41 @@ int ihu_x_victoria_struct(void *object, void *function, uint8_t *out, uint32_t n
 }
 
 uint32_t ihu_x_victoria_number(void *object, void *function) { return ((uint32_t (*)(void *))function)(object); }
+
+/* ---- AppSettingLib.dll: what the driver has set, and the fuel used. Only its Get functions are called. ----
+ * That these are worth asking for is a finding of nis057489's Volvo Remote Access; the names are those the library exports. */
+static void (*g_set_make)(void *), (*g_set_unmake)(void *);
+static int (*g_set_get[7])(void *);
+static int (*g_set_tyre)(void *, int);
+
+int ihu_x_settings_open(void)
+{
+    /* H int, E a byte, F a short: what they return, as the names say */
+    static const char *const names[7] = {
+        "?GetAvgFuelConsumption@APS_UserDataSetting@@QAAHXZ", "?GetCurrentFuelConsumption@APS_UserDataSetting@@QAAHXZ",
+        "?GetFuelConsumptionUnit@APS_UserDataSetting@@QAAEXZ", "?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ",
+        "?GetDistanceLongUnit@APS_UserDataSetting@@QAAEXZ", "?GetTempUnit@APS_UserDataSetting@@QAAEXZ", "?GetTempDriver@APS_UserDataSetting@@QAAFXZ" };
+    wchar_t w[32];
+    void *dll = LoadLibraryW(widen("AppSettingLib.dll", w, 32));
+    if (!dll) { ihu_log(L"[set] AppSettingLib.dll: error %u", GetLastError()); return 0; }
+    g_set_make = (void (*)(void *))proc(dll, "??0APS_UserDataSetting@@QAA@XZ");
+    g_set_unmake = (void (*)(void *))proc(dll, "??1APS_UserDataSetting@@UAA@XZ");
+    for (int i = 0; i < 7; i++) g_set_get[i] = (int (*)(void *))proc(dll, names[i]);
+    g_set_tyre = (int (*)(void *, int))proc(dll, "?GetTirePressure@APS_UserDataSetting@@QAAEE@Z");
+    return g_set_make && g_set_unmake;
+}
+
+void ihu_x_settings_read(int32_t *out)
+{
+    memset(g_room, 0, ROOM);                             /* the object's size is not known: it gets plenty */
+    g_set_make(g_room);
+    for (int i = 0; i < 7; i++) {
+        int v = g_set_get[i] ? g_set_get[i](g_room) : 0;
+        out[i] = !g_set_get[i] ? SETTINGS_NONE : i < 2 ? v : i < 6 ? (v & 0xff) : (int16_t)v;
+    }
+    for (int i = 0; i < 4; i++) out[7 + i] = g_set_tyre ? (g_set_tyre(g_room, i) & 0xff) : SETTINGS_NONE;
+    g_set_unmake(g_room);
+}
 
 uint32_t ihu_x_victoria_gnss(uint8_t *gnss)
 {

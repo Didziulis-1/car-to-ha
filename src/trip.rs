@@ -72,6 +72,8 @@ impl Trip {
     }
 }
 
+/// The way between two places in degrees, latitude first.
+pub fn metres_between(a: (f64, f64), b: (f64, f64)) -> f64 { metres(At { ms: 0, lat: a.0, lon: a.1 }, At { ms: 0, lat: b.0, lon: b.1 }) }
 fn metres(a: At, b: At) -> f64 {
     const PER_DEGREE: f64 = 111_195.0;
     let mut turn = b.lon - a.lon;

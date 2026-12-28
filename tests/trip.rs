@@ -59,6 +59,11 @@ fn drive(t: &mut Trip, start_s: u32, legs: &[(u32, f64)]) -> (u32, Vec<u32>) {
     assert!((t.report.metres - 2000.0).abs() < 60.0, "{:?}", t.report);
     for bad in [&b""[..], b"1 2 3", b"a b c d", b"1 2 3 -4", b"\xff"] { assert!(Report::from_record(bad).is_none()) }
 }
+#[test] fn the_way_between() {
+    let m = trip::metres_between((60.0, 25.0), (60.001, 25.0));
+    assert!((m - 111.2).abs() < 0.1, "{m}");
+    assert!((trip::metres_between((60.0, 25.0), (60.0, 25.002)) - 111.2).abs() < 0.1);
+}
 #[test] fn the_calendar() {
     assert_eq!(utc(&[26, 12, 28, 6, 40, 38]), 1_798_440_038);
     assert_eq!(iso(1_798_440_038), "2026-12-28T06:40:38+00:00");

@@ -9,7 +9,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::http;
-use crate::telemetry::Telemetry;
+use crate::settings;
+use crate::telemetry::{hex, Telemetry};
 use crate::trip::{iso, Report};
 use crate::unit;
 
@@ -124,7 +125,7 @@ impl Config {
 
 /// How the app itself is doing, so that a drive can be looked at from home.
 #[derive(Clone, Default)]
-pub struct Health { pub shown: bool, pub failed_shown: u32, pub failed_hidden: u32, pub last_failure: String, pub longest_gap_s: u32 }
+pub struct Health { pub shown: bool, pub failed_shown: u32, pub failed_hidden: u32, pub last_failure: String, pub longest_gap_s: u32, pub running_min: u32 }
 
 /// An entity that is sent only when it has changed, and now and then anyhow, as Home Assistant forgets it when it restarts.
 #[derive(Clone)]
@@ -149,13 +150,22 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
         add("sensor", "last_parked", format!("\"{}\"", iso(trip.parked)), "\"device_class\":\"timestamp\",\"icon\":\"mdi:parking\",\"friendly_name\":\"Last parked\"".into());
     }
     add("sensor", "app", format!("\"{}\"", if health.shown { "on screen" } else { "hidden" }), format!(
-        "\"version\":\"{}\",\"failed_on_screen\":{},\"failed_hidden\":{},\"last_failure\":\"{}\",\"longest_gap_s\":{},\"icon\":\"mdi:car-connected\",\"friendly_name\":\"Car to HA\"",
-        env!("CARGO_PKG_VERSION"), health.failed_shown, health.failed_hidden, health.last_failure, health.longest_gap_s));
+        "\"version\":\"{}\",\"failed_on_screen\":{},\"failed_hidden\":{},\"last_failure\":\"{}\",\"longest_gap_s\":{},\"running_min\":{},\"icon\":\"mdi:car-connected\",\"friendly_name\":\"Car to HA\"",
+        env!("CARGO_PKG_VERSION"), health.failed_shown, health.failed_hidden, health.last_failure, health.longest_gap_s, health.running_min));
+    // the bytes as they are, so that what they mean can be found out at home: do something in the car, then see which one changed
+    if let Some(car) = &t.raw_car {
+        let mut a = format!("\"car\":\"{}\"", hex(car));
+        if let Some(e) = &t.raw_extra { a.push_str(&format!(",\"extra\":\"{}\"", hex(e))) }
+        if let Some(v) = t.settings.as_ref().map(settings::json).filter(|s| !s.is_empty()) { a.push(','); a.push_str(&v) }
+        let sum = unit::checksum([a.as_bytes(), &[]]);
+        a.push_str(",\"icon\":\"mdi:magnify\",\"friendly_name\":\"Car values (for finding out)\"");
+        add("sensor", "car_values", format!("\"{sum:08x}\""), a);
+    }
     all
 }
 
 /// Publish one snapshot, only what the car told. Returns the first error, so the caller can show the link state.
-pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item]) -> Result<(), http::Error> {
+pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], journal: &[Item]) -> Result<(), http::Error> {
     let (host, tls) = cfg.server();
     let c = &mut http::Client::new(host, cfg.port, tls, 8000);
     if let Some((lat, lon)) = t.position {
@@ -179,6 +189,10 @@ pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item]) -> Result<(), http::
         sensor(c, cfg, "gear", &format!("\"{}\"", g.label()), "\"icon\":\"mdi:car-shift-pattern\",\"friendly_name\":\"Gear\"")?;
     }
     for i in items { post(c, cfg, &i.entity, &i.json)? }
+    for i in journal {
+        // one that Home Assistant does not like is passed over: the log must not hold up the rest for ever
+        match post(c, cfg, &i.entity, &i.json) { Ok(()) | Err(http::Error::Status(_)) => {} Err(e) => return Err(e) }
+    }
     Ok(())
 }
 
