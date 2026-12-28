@@ -9,7 +9,9 @@ to [Home Assistant](https://www.home-assistant.io), over its REST API.
 car with a 3.0.** The gear is not found yet.
 [What was changed](docs/ihu-3.0.md).
 
-![the app's tile on the home screen](docs/screenshot-tile.png)
+<img src="docs/screenshot-full.png" width="420" alt="Car to HA in full screen, with the car data open">
+
+*Car to HA in full screen, with made-up values. There is also [a dashboard for Home Assistant](#dashboard).*
 
 ## Install
 
@@ -56,6 +58,39 @@ Without a stick: open the app in full screen, tap **Home Assistant**, type the s
 - In Home Assistant, edit a dashboard, add a card and search for `volvo`: the entities are there within a minute of the first sending. For the car on a map, add a map card with `device_tracker.volvo_gps`.
 - They have no settings page in Home Assistant, and are gone after it restarts until the car sends again: that is how its REST API works.
 - To use it for "the car is home", take a **zone** trigger with `device_tracker.volvo_gps`, not its state.
+
+## Dashboard
+
+![the dashboard in Home Assistant](docs/screenshot-dashboard.png)
+
+It has the car with its tyres and range, a map, trips, graphs and the app's log, and suits a PC, a tablet and a phone. Tried with Home Assistant 2026.12.
+Set up the app first, and let the car send once.
+
+**1. Add two cards.** They come from [HACS](https://hacs.xyz), which has to be installed. In HACS, search for **button-card** and **apexcharts-card**, and download both.
+
+**2. Add the calendar.** *Settings*, *Devices & services*, *Add integration*, **Local calendar**. Name it exactly `Volvo trips`.
+
+**3. Add the helpers.** They count the kilometres per day, week and month, and write down trips and refuelling.
+
+- In the folder where Home Assistant has its `configuration.yaml`, make a folder `packages`, and put [car_to_ha.yaml](home-assistant/car_to_ha.yaml) into it. The add-on *File editor* can do that.
+- Put these lines into `configuration.yaml`. If it has a line `homeassistant:` already, add only the second line below it:
+
+      homeassistant:
+        packages: !include_dir_named packages
+
+- In *Developer tools* (newer versions have it under *Settings*), *YAML*, press **Check configuration**. If it finds no errors, restart Home Assistant.
+
+**4. Add the dashboard.** *Settings*, *Dashboards*, *Add dashboard*, *New dashboard from scratch*. Name it `Volvo`; its address has to be `dashboard-volvo`, or the links in it lead nowhere.
+
+**5. Fill it.** Open the new dashboard, press the pencil, the three dots, and **Raw configuration editor**. Delete what is there, paste all of [dashboard.yaml](home-assistant/dashboard.yaml), and press **Save**.
+
+Good to know:
+
+- After the restart the cards are empty until the car sends again. Trips and kilometres are counted from then on, not from before.
+- *Custom element doesn't exist*: a card from step 1 is missing, or the browser still has the old page. Reload it with Ctrl+F5.
+- A trip is written into the calendar half an hour after its end.
+- Which wheel is tyre 1, 2, 3 or 4 is not known yet, so they stand in a row.
+- Both files expect the entity prefix `volvo`, so leave it as it is in the app.
 
 ## If it does not work
 

@@ -1,0 +1,139 @@
+# What the dashboard needs besides the car's own entities: kilometres and driving time per day, week and month, the place
+# where the car was parked, and three automations that write trips and refuelling to a calendar.
+# How to use it: README.md, "Dashboard". The calendar "Volvo trips" is made by hand: Home Assistant has no line for it.
+
+utility_meter:
+  volvo_km_today:
+    name: Volvo km today
+    source: sensor.volvo_trip_distance
+    cycle: daily
+    periodically_resetting: true
+    always_available: true
+  volvo_km_this_week:
+    name: Volvo km this week
+    source: sensor.volvo_trip_distance
+    cycle: weekly
+    periodically_resetting: true
+    always_available: true
+  volvo_km_this_month:
+    name: Volvo km this month
+    source: sensor.volvo_trip_distance
+    cycle: monthly
+    periodically_resetting: true
+    always_available: true
+  volvo_driving_time_today:
+    name: Volvo driving time today
+    source: sensor.volvo_trip_time
+    cycle: daily
+    periodically_resetting: true
+    always_available: true
+  volvo_driving_time_this_week:
+    name: Volvo driving time this week
+    source: sensor.volvo_trip_time
+    cycle: weekly
+    periodically_resetting: true
+    always_available: true
+  volvo_driving_time_this_month:
+    name: Volvo driving time this month
+    source: sensor.volvo_trip_time
+    cycle: monthly
+    periodically_resetting: true
+    always_available: true
+
+input_text:
+  volvo_parked_place:
+    name: Volvo parked place
+    max: 100
+
+automation:
+  - id: car_to_ha_record_a_trip
+    alias: "Volvo: record a trip"
+    description: >-
+      Writes each finished trip to the calendar Volvo trips. A trip is finished when Car to HA has sent nothing for
+      30 minutes, or when the next trip starts. Trips under 0.2 km are left out.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.volvo_trip_distance
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.to_state is not none and trigger.to_state.state | float(0) > 0 and (trigger.from_state is none or trigger.from_state.state != trigger.to_state.state) }}"
+    actions:
+      - variables:
+          before: "{{ trigger.from_state.state | float(0) if trigger.from_state is not none else 0 }}"
+          first: "{{ trigger.to_state.state | float(0) }}"
+          base: "{{ before if before < first else 0 }}"
+          base_min: "{{ states('sensor.volvo_trip_time') | float(0) if base > 0 else 0 }}"
+          start: "{% set f = trigger.from_state %}{{ (f.last_changed if f is not none and now() - f.last_changed < timedelta(minutes=15) else now()) | as_timestamp }}"
+      - wait_for_trigger:
+          - trigger: template
+            value_template: "{{ [states.sensor.volvo_app, states.device_tracker.volvo_gps, states.sensor.volvo_trip_distance] | reject('none') | map(attribute='last_updated') | max < now() - timedelta(minutes=30) }}"
+          - trigger: template
+            id: next
+            value_template: "{{ states('sensor.volvo_trip_distance') | float(99999) < first }}"
+        timeout: "24:00:00"
+      - variables:
+          old: "{{ wait.trigger is not none and wait.trigger.id == 'next' }}"
+          km: "{{ ((wait.trigger.from_state.state if old else states('sensor.volvo_trip_distance')) | float(0) - base) | round(1) }}"
+          minutes: "{{ [states('sensor.volvo_trip_time') | float(0) - base_min, 0] | max | round(0) }}"
+          moved: "{{ (wait.trigger.from_state.last_changed if old else states.sensor.volvo_trip_distance.last_changed) | as_timestamp }}"
+          end: "{{ [as_timestamp(states('sensor.volvo_last_parked'), 0), moved, start + 60] | max }}"
+      - condition: template
+        value_template: "{{ km >= 0.2 }}"
+      - action: calendar.create_event
+        target:
+          entity_id: calendar.volvo_trips
+        data:
+          summary: "Trip {{ km }} km, {{ minutes }} min driving"
+          start_date_time: "{{ start | timestamp_custom('%Y-%m-%d %H:%M:%S') }}"
+          end_date_time: "{{ end | timestamp_custom('%Y-%m-%d %H:%M:%S') }}"
+
+  - id: car_to_ha_remember_the_parked_place
+    alias: "Volvo: remember the parked place"
+    description: >-
+      Keeps the car's last place in the helper Volvo parked place, so that it is still known after Home Assistant restarts.
+      Runs when no new position has come for 3 minutes.
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: "{{ states.device_tracker.volvo_gps is not none and now() - states.device_tracker.volvo_gps.last_updated > timedelta(minutes=3) }}"
+    conditions:
+      - condition: template
+        value_template: "{{ state_attr('device_tracker.volvo_gps', 'latitude') is number }}"
+    actions:
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.volvo_parked_place
+        data:
+          value: "{{ state_attr('device_tracker.volvo_gps', 'latitude') }},{{ state_attr('device_tracker.volvo_gps', 'longitude') }} {{ states.device_tracker.volvo_gps.last_updated | as_timestamp | timestamp_custom('%Y-%m-%d %H:%M') }}"
+
+  - id: car_to_ha_record_refuelling
+    alias: "Volvo: record refuelling"
+    description: >-
+      Writes to the calendar Volvo trips when the range goes up by 60 km or more within 3 minutes. The normal slow changes
+      of the range while driving do not count.
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: sensor.volvo_range
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.from_state is not none and trigger.to_state is not none and 0 < trigger.from_state.state | float(0) < trigger.to_state.state | float(0) }}"
+    actions:
+      - variables:
+          before: "{{ trigger.from_state.state | float }}"
+          start: "{{ now() | as_timestamp }}"
+      - delay: "00:03:00"
+      - condition: template
+        value_template: "{{ states('sensor.volvo_range') | float(0) - before >= 60 }}"
+      - wait_template: "{{ now() - states.sensor.volvo_range.last_changed > timedelta(minutes=2) }}"
+        timeout: "00:10:00"
+      - action: calendar.create_event
+        target:
+          entity_id: calendar.volvo_trips
+        data:
+          summary: "Refuelled, range {{ before | int }} to {{ states('sensor.volvo_range') | int(0) }} km"
+          start_date_time: "{{ start | timestamp_custom('%Y-%m-%d %H:%M:%S') }}"
+          end_date_time: "{{ (start + 300) | timestamp_custom('%Y-%m-%d %H:%M:%S') }}"

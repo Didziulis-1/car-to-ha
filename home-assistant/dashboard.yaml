@@ -1,0 +1,536 @@
+# A dashboard for Car to HA. How to get it into Home Assistant: README.md, "Dashboard".
+# It needs button-card and apexcharts-card from HACS, and car_to_ha.yaml for the trips and the kilometres per day.
+# Its address has to be dashboard-volvo, and the entity prefix in the app volvo.
+title: Volvo
+button_card_templates:
+  # a number with its name: icon in a soft circle, small name, large value, small line below
+  stat:
+    section_mode: true
+    show_name: false
+    show_icon: false
+    show_state: false
+    variables:
+      color: '#4fc3f7'
+      icon: mdi:circle
+      title: ''
+      unit: ''
+      digits: null
+      sub: ''
+    triggers_update: all
+    tap_action:
+      action: more-info
+    styles:
+      card:
+        - padding: 12px 14px
+        - border-radius: 18px
+        - height: 100%
+      grid:
+        - grid-template-areas: '"icon text"'
+        - grid-template-columns: 42px 1fr
+        - column-gap: 12px
+        - align-items: center
+        - height: 100%
+      custom_fields:
+        icon:
+          - width: 42px
+          - height: 42px
+          - border-radius: 50%
+          - display: flex
+          - align-items: center
+          - justify-content: center
+          - color: '[[[ return variables.color ]]]'
+          - background: '[[[ return `color-mix(in srgb, ${variables.color} 18%, transparent)` ]]]'
+        text:
+          - text-align: left
+          - min-width: 0
+    custom_fields:
+      icon: '[[[ return `<ha-icon icon="${variables.icon}" style="width:24px;height:24px"></ha-icon>` ]]]'
+      text: |
+        [[[
+          const s = entity && !['unknown', 'unavailable'].includes(entity.state) ? entity.state : null;
+          const n = s === null ? '–' : variables.digits === null ? s : Number(s).toFixed(variables.digits);
+          return `<div style="font-size:12px;opacity:.65;overflow:hidden;text-overflow:ellipsis">${variables.title}</div>
+            <div style="font-size:22px;font-weight:600;line-height:1.25">${n}<span style="font-size:13px;font-weight:400;opacity:.65"> ${s === null ? '' : variables.unit}</span></div>
+            ${variables.sub ? `<div style="font-size:12px;opacity:.65">${variables.sub}</div>` : ''}`;
+        ]]]
+  # the car, seen from above, with how it is
+  car:
+    section_mode: true
+    entity: device_tracker.volvo_gps
+    show_name: false
+    show_icon: false
+    show_state: false
+    triggers_update: all
+    tap_action:
+      action: more-info
+    styles:
+      card:
+        - padding: 20px
+        - border-radius: 22px
+        - height: 100%
+        - background: 'radial-gradient(120% 70% at 50% 42%, color-mix(in srgb, #4fc3f7 20%, var(--ha-card-background, var(--card-background-color))) 0%, var(--ha-card-background, var(--card-background-color)) 75%)'
+      grid:
+        - grid-template-areas: '"head" "car" "tyres" "range"'
+        - grid-template-rows: auto minmax(0, 1fr) auto auto
+        - grid-template-columns: 100%
+        - row-gap: 12px
+        - height: 100%
+      custom_fields:
+        head: [text-align: left]
+        car: [height: 100%, min-height: 0]
+        tyres: [width: 100%]
+        range: [width: 100%]
+    custom_fields:
+      head: |
+        [[[
+          const age = t => { const m = Math.max(0, (Date.now() - new Date(t)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${Math.floor(m)} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} d ago`; };
+          const v = states['sensor.volvo_speed'], p = states['sensor.volvo_last_parked'], home = states['zone.home'];
+          const off = !entity || entity.state === 'unavailable';
+          const fresh = !off && Date.now() - new Date(entity.last_updated) < 180000, kmh = v ? Number(v.state) : 0;
+          let at = '';
+          if (!off && home) {
+            const r = Math.PI / 180, a = entity.attributes, h = home.attributes;
+            const y = (a.latitude - h.latitude) * 111195, x = (a.longitude - h.longitude) * 111195 * Math.cos(h.latitude * r);
+            if (Math.hypot(x, y) < Math.max(100, h.radius || 0)) at = ' at home';
+          }
+          const drives = fresh && kmh > 3, known = p && !['unknown', 'unavailable'].includes(p.state);
+          const text = off ? 'No data yet' : drives ? `Driving, ${Math.round(kmh)} km/h` : `Parked${at}`;
+          const sub = off ? 'It comes back with the next drive' : drives ? 'Live from the car' : known ? age(p.state) : `Last seen ${age(entity.last_updated)}`;
+          const c = off ? '#9e9e9e' : drives ? '#66bb6a' : '#4fc3f7';
+          return `<div style="font-size:26px;font-weight:700;letter-spacing:.5px">Volvo</div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:4px;font-size:15px"><span style="width:10px;height:10px;border-radius:50%;background:${c};box-shadow:0 0 10px ${c}"></span>${text}<span style="opacity:.6;font-size:13px">${sub}</span></div>`;
+        ]]]
+      car: |
+        [[[
+          const d = states['binary_sensor.volvo_driver_door'], open = d && d.state === 'on';
+          const drives = Date.now() - new Date(entity?.last_updated || 0) < 180000 && Number(states['sensor.volvo_speed']?.state) > 3;
+          const wheel = (x, y) => `<rect x="${x}" y="${y}" width="13" height="44" rx="5" fill="#111" stroke="#555"/>`;
+          return `<svg viewBox="0 0 240 330" style="width:100%;height:100%;display:block" preserveAspectRatio="xMidYMid meet">
+            <defs>
+              <linearGradient id="vb" x1="0" x2="1"><stop offset="0" stop-color="#5d6c7b"/><stop offset=".18" stop-color="#a9b7c4"/><stop offset=".5" stop-color="#cfd9e2"/><stop offset=".82" stop-color="#a9b7c4"/><stop offset="1" stop-color="#5d6c7b"/></linearGradient>
+              <linearGradient id="vg" y1="0" y2="1" x1="0" x2="0"><stop offset="0" stop-color="#1c2733"/><stop offset="1" stop-color="#33475a"/></linearGradient>
+              <linearGradient id="vl" y1="1" y2="0" x1="0" x2="0"><stop offset="0" stop-color="#fff3c4" stop-opacity=".55"/><stop offset="1" stop-color="#fff3c4" stop-opacity="0"/></linearGradient>
+            </defs>
+            <ellipse cx="120" cy="172" rx="84" ry="150" fill="#000" opacity=".28"/>
+            ${drives ? '<path d="M72 34 L40 -30 L104 -30 L98 30Z M142 30 L136 -30 L200 -30 L168 34Z" fill="url(#vl)"/>' : ''}
+            ${wheel(58, 66)}${wheel(169, 66)}${wheel(58, 232)}${wheel(169, 232)}
+            <path d="M120 14 C152 14 170 24 174 52 L177 110 L177 262 C176 296 164 312 120 314 C76 312 64 296 63 262 L63 110 L66 52 C70 24 88 14 120 14Z" fill="url(#vb)" stroke="#3b4753" stroke-width="1.5"/>
+            <path d="M84 28 C80 60 80 84 84 104 M156 28 C160 60 160 84 156 104" fill="none" stroke="#6f7f8e" stroke-width="1.5"/>
+            <path d="M78 116 C100 102 140 102 162 116 L154 148 C134 140 106 140 86 148Z" fill="url(#vg)"/>
+            <path d="M88 152 C106 145 134 145 152 152 L152 240 C134 246 106 246 88 240Z" fill="#8796a5" stroke="#6f7f8e"/>
+            <rect x="96" y="160" width="48" height="66" rx="8" fill="url(#vg)" opacity=".9"/>
+            <path d="M86 246 C106 252 134 252 154 246 L161 276 C140 288 100 288 79 276Z" fill="url(#vg)"/>
+            <path d="M72 122 L82 150 L82 192 L70 192Z M70 198 L82 198 L82 240 L74 262 L70 256Z M168 122 L158 150 L158 192 L170 192Z M170 198 L158 198 L158 240 L166 262 L170 256Z" fill="url(#vg)"/>
+            <path d="M62 124 L46 128 C42 130 43 138 48 138 L62 136Z M178 124 L194 128 C198 130 197 138 192 138 L178 136Z" fill="#93a2b0" stroke="#3b4753"/>
+            <path d="M74 32 C80 24 92 21 100 20 L98 27 C90 28 82 32 76 40Z M166 32 C160 24 148 21 140 20 L142 27 C150 28 158 32 164 40Z" fill="#fff8e1"/>
+            <path d="M68 284 L72 300 L88 307 L86 300 L76 294Z M172 284 L168 300 L152 307 L154 300 L164 294Z" fill="#e53935"/>
+            <path d="M108 17 L132 17 L130 23 L110 23Z" fill="#26323d"/>
+            ${open ? '<path d="M64 124 L18 160 L23 168 L64 150Z" fill="#ef5350" stroke="#b71c1c"/><path d="M63 124 L63 192" stroke="#ef5350" stroke-width="4"/><text x="6" y="112" fill="#ef5350" font-size="13" font-weight="600">Door open</text>' : ''}
+          </svg>`;
+        ]]]
+      # which wheel is which is not known, so they are not put at the wheels
+      tyres: |
+        [[[
+          return `<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">` + [1, 2, 3, 4].map(i => {
+            const s = states[`sensor.volvo_tyre_${i}`], n = Number(s?.state), ok = !isNaN(n) && n > 0;
+            const c = !ok ? '#9e9e9e' : n < 2.1 ? '#ef5350' : n < 2.3 ? '#ffa726' : '#66bb6a';
+            return `<div style="padding:8px 4px;border-radius:14px;background:color-mix(in srgb, ${c} 14%, transparent)"><div style="font-size:11px;opacity:.65">Tyre ${i}</div><div style="font-size:17px;font-weight:600;color:${c}">${ok ? n.toFixed(2) : '–'}</div><div style="font-size:10px;opacity:.55">bar</div></div>`;
+          }).join('') + '</div>';
+        ]]]
+      range: |
+        [[[
+          const n = Number(states['sensor.volvo_range']?.state), ok = !isNaN(n), c = n < 80 ? '#ef5350' : n < 150 ? '#ffa726' : '#4fc3f7';
+          return `<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:13px;opacity:.65">Range</span><span style="font-size:24px;font-weight:700">${ok ? n : '–'}<span style="font-size:13px;font-weight:400;opacity:.65"> km</span></span></div>
+            <div style="height:8px;border-radius:4px;margin-top:6px;background:color-mix(in srgb, currentColor 14%, transparent);overflow:hidden"><div style="height:100%;width:${ok ? Math.min(100, n / 8) : 0}%;border-radius:4px;background:${c}"></div></div>`;
+        ]]]
+  # today, this week and this month side by side, as narrow as a phone
+  driven:
+    section_mode: true
+    entity: sensor.volvo_km_today
+    show_name: false
+    show_icon: false
+    show_state: false
+    triggers_update: [sensor.volvo_km_today, sensor.volvo_km_this_week, sensor.volvo_km_this_month, sensor.volvo_driving_time_today, sensor.volvo_driving_time_this_week, sensor.volvo_driving_time_this_month]
+    tap_action: {action: navigate, navigation_path: /dashboard-volvo/trips}
+    styles:
+      card: [padding: 10px, border-radius: 18px, height: 100%]
+      grid: [grid-template-areas: '"all"', grid-template-columns: 100%, height: 100%]
+      custom_fields:
+        all: [height: 100%]
+    custom_fields:
+      all: |
+        [[[
+          const num = id => { const n = Number(states[id]?.state); return isNaN(n) ? null : n; };
+          return '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;height:100%">' + [['today', 'Today', 'mdi:calendar-today', '#4fc3f7'], ['this_week', 'This week', 'mdi:calendar-week', '#9575cd'], ['this_month', 'This month', 'mdi:calendar-month', '#66bb6a']].map(([k, title, icon, c]) => {
+            const km = num('sensor.volvo_km_' + k), min = num('sensor.volvo_driving_time_' + k);
+            const time = min === null ? '' : min < 60 ? `${Math.round(min)} min` : `${Math.floor(min / 60)} h ${Math.round(min % 60)} min`;
+            return `<div style="display:flex;flex-direction:column;justify-content:center;border-radius:14px;background:color-mix(in srgb, ${c} 12%, transparent)"><div style="font-size:12px"><ha-icon icon="${icon}" style="width:16px;height:16px;color:${c};margin-right:4px"></ha-icon><span style="opacity:.65">${title}</span></div><div style="font-size:22px;font-weight:600;line-height:1.3">${km === null ? '–' : km.toFixed(1)}<span style="font-size:13px;font-weight:400;opacity:.65"> km</span></div><div style="font-size:12px;opacity:.65">${time}</div></div>`;
+          }).join('') + '</div>';
+        ]]]
+views:
+  - title: Car
+    path: car
+    icon: mdi:car
+    type: sections
+    max_columns: 4
+    dense_section_placement: true
+    sections:
+      - type: grid
+        cards:
+          - type: custom:button-card
+            template: car
+            grid_options: {columns: 12, rows: 9}
+      - type: grid
+        column_span: 2
+        cards:
+          - type: map
+            entities:
+              - entity: device_tracker.volvo_gps
+                name: Volvo
+                label_mode: icon
+              - entity: sensor.volvo_gps_late
+                name: Sent late
+                label_mode: icon
+            hours_to_show: 24
+            theme_mode: auto
+            auto_fit: true
+            grid_options: {columns: full, rows: 9}
+      - type: grid
+        cards:
+          - type: custom:button-card
+            template: stat
+            entity: sensor.volvo_last_parked
+            grid_options: {columns: 12, rows: 2}
+            variables:
+              icon: mdi:navigation-variant
+              color: '#4fc3f7'
+            tap_action:
+              action: url
+              url_path: "[[[ const p = states['input_text.volvo_parked_place']?.state || ''; return p.includes(',') ? 'https://www.google.com/maps/dir/?api=1&destination=' + p.split(' ')[0] : 'https://www.google.com/maps'; ]]]"
+            custom_fields:
+              text: |
+                [[[
+                  const t = entity && !['unknown', 'unavailable'].includes(entity.state) ? new Date(entity.state) : null;
+                  const day = t && (t.toDateString() === new Date().toDateString() ? 'today' : t.toLocaleDateString('en-GB', {day: 'numeric', month: 'short'}));
+                  return `<div style="font-size:17px;font-weight:600">Take me to the car</div><div style="font-size:13px;opacity:.65">${t ? `Parked ${day} at ${t.toTimeString().slice(0, 5)}` : 'The parked place comes with the next drive'}</div>`;
+                ]]]
+          - type: heading
+            heading: Last trip
+            icon: mdi:map-marker-path
+            grid_options: {columns: 12, rows: 1}
+          - type: custom:button-card
+            template: stat
+            entity: sensor.volvo_trip_distance
+            grid_options: {columns: 6, rows: 2}
+            variables: {title: Distance, unit: km, digits: 1, icon: 'mdi:map-marker-distance', color: '#4fc3f7'}
+          - type: custom:button-card
+            template: stat
+            entity: sensor.volvo_trip_time
+            grid_options: {columns: 6, rows: 2}
+            variables: {title: Driving time, unit: min, digits: 0, icon: 'mdi:timer-outline', color: '#9575cd'}
+          - type: custom:button-card
+            template: stat
+            entity: sensor.volvo_fuel_last_km
+            grid_options: {columns: 6, rows: 2}
+            variables: {title: 'Fuel, last km', unit: L/100, digits: 1, icon: 'mdi:gas-station', color: '#ffa726'}
+          - type: custom:button-card
+            template: stat
+            entity: sensor.volvo_trip_distance
+            grid_options: {columns: 6, rows: 2}
+            variables:
+              title: Average speed
+              icon: mdi:speedometer
+              color: '#66bb6a'
+            custom_fields:
+              text: |
+                [[[
+                  const km = Number(states['sensor.volvo_trip_distance']?.state), min = Number(states['sensor.volvo_trip_time']?.state);
+                  return `<div style="font-size:12px;opacity:.65">Average speed</div><div style="font-size:22px;font-weight:600;line-height:1.25">${km > 0 && min > 0 ? Math.round(km / min * 60) : '–'}<span style="font-size:13px;font-weight:400;opacity:.65"> km/h</span></div>`;
+                ]]]
+          - type: tile
+            entity: calendar.volvo_trips
+            name: All trips and refuelling
+            icon: mdi:calendar-clock
+            color: blue
+            hide_state: true
+            tap_action: {action: navigate, navigation_path: /dashboard-volvo/trips}
+            icon_tap_action: {action: navigate, navigation_path: /dashboard-volvo/trips}
+            grid_options: {columns: 12, rows: 1}
+          - type: tile
+            entity: binary_sensor.volvo_driver_door
+            name: Door
+            color: red
+            grid_options: {columns: 6, rows: 1}
+          - type: tile
+            entity: sensor.volvo_app
+            name: App
+            color: teal
+            state_content: last_updated
+            grid_options: {columns: 6, rows: 1}
+      - type: grid
+        column_span: 2
+        visibility: &wide [{condition: screen, media_query: '(max-width: 1299px), (min-width: 1680px)'}]
+        cards:
+          - type: heading
+            heading: Speed, last 24 hours
+            icon: mdi:speedometer
+            grid_options: {columns: full, rows: 1}
+          - type: custom:apexcharts-card
+            grid_options: {columns: full, rows: 4}
+            graph_span: 24h
+            header: {show: false}
+            apex_config: &apex
+              chart: {height: 235}
+              grid: {borderColor: 'rgba(128,128,128,.18)'}
+              legend: {show: false}
+              tooltip: {x: {format: 'd MMM, HH:mm'}}
+            yaxis: [{min: 0, decimals: 0, apex_config: {forceNiceScale: true, tickAmount: 4}}]
+            series:
+              - entity: sensor.volvo_speed
+                name: Speed
+                unit: km/h
+                type: area
+                curve: smooth
+                stroke_width: 2
+                opacity: 0.25
+                color: '#4fc3f7'
+                group_by: {func: max, duration: 5min, fill: zero}
+      - type: grid
+        column_span: 2
+        visibility: *wide
+        cards:
+          - type: heading
+            heading: Driven
+            icon: mdi:counter
+            grid_options: {columns: full, rows: 1}
+          - &driven {type: 'custom:button-card', template: driven, grid_options: {columns: full, rows: 2}}
+          - type: tile
+            entity: sensor.volvo_range
+            name: Range, 24 hours
+            color: light-blue
+            features: [{type: trend-graph, hours_to_show: 24}]
+            grid_options: {columns: full, rows: 2}
+      # three columns, as on a laptop: a higher graph and a wider part below, so that no place is left empty
+      - type: grid
+        column_span: 2
+        visibility: &laptop [{condition: screen, media_query: '(min-width: 1300px) and (max-width: 1679px)'}]
+        cards:
+          - type: heading
+            heading: Speed, last 24 hours
+            icon: mdi:speedometer
+            grid_options: {columns: full, rows: 1}
+          - type: custom:apexcharts-card
+            grid_options: {columns: full, rows: 8}
+            graph_span: 24h
+            header: {show: false}
+            apex_config: 
+              <<: *apex
+              chart: {height: 490}
+            yaxis: [{min: 0, decimals: 0, apex_config: {forceNiceScale: true, tickAmount: 4}}]
+            series:
+              - entity: sensor.volvo_speed
+                name: Speed
+                unit: km/h
+                type: area
+                curve: smooth
+                stroke_width: 2
+                opacity: 0.25
+                color: '#4fc3f7'
+                group_by: {func: max, duration: 5min, fill: zero}
+      - type: grid
+        column_span: 3
+        visibility: *laptop
+        cards:
+          - type: heading
+            heading: Driven
+            icon: mdi:counter
+            grid_options: {columns: full, rows: 1}
+          - *driven
+          - type: tile
+            entity: sensor.volvo_range
+            name: Range, 24 hours
+            color: light-blue
+            features: [{type: trend-graph, hours_to_show: 24}]
+            grid_options: {columns: full, rows: 2}
+  - title: Trips
+    path: trips
+    icon: mdi:road-variant
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        column_span: 4
+        cards:
+          - *driven
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Kilometres per day
+            icon: mdi:chart-bar
+            grid_options: {columns: full, rows: 1}
+          - type: custom:apexcharts-card
+            grid_options: {columns: full, rows: 10}
+            graph_span: 30d
+            span: {end: day}
+            header: {show: false}
+            apex_config:
+              <<: *apex
+              chart: {height: 610}
+              plotOptions: {bar: {borderRadius: 4, columnWidth: '60%'}}
+              tooltip: {x: {format: 'd MMM'}}
+            yaxis: [{min: 0, decimals: 0, apex_config: {forceNiceScale: true, tickAmount: 4}}]
+            series:
+              - entity: sensor.volvo_km_today
+                name: Driven
+                unit: km
+                type: column
+                float_precision: 1
+                color: '#4fc3f7'
+                group_by: {func: max, duration: 1d, fill: zero}
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Trips and refuelling
+            icon: mdi:calendar-clock
+            grid_options: {columns: full, rows: 1}
+          - type: calendar
+            entities: [calendar.volvo_trips]
+            initial_view: listWeek
+            grid_options: {columns: full, rows: 10}
+  - title: Map, 7 days
+    path: map
+    icon: mdi:map
+    type: panel
+    cards:
+      - type: map
+        entities:
+          - entity: device_tracker.volvo_gps
+            name: Volvo
+            label_mode: icon
+          - entity: sensor.volvo_gps_late
+            name: Sent late
+            label_mode: icon
+        hours_to_show: 168
+        theme_mode: auto
+        auto_fit: true
+  - title: History
+    path: history
+    icon: mdi:chart-line
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - {type: heading, heading: 'Speed, 3 days', icon: 'mdi:speedometer', grid_options: {columns: full, rows: 1}}
+          - type: custom:apexcharts-card
+            grid_options: {columns: full, rows: 5}
+            graph_span: 3d
+            header: {show: false}
+            apex_config: &apex3
+              <<: *apex
+              chart: {height: 300}
+            yaxis: [{min: 0, max: 160, decimals: 0, apex_config: {forceNiceScale: true, tickAmount: 4}}]
+            series:
+              - {entity: sensor.volvo_speed, name: Speed, unit: km/h, type: area, curve: smooth, stroke_width: 2, opacity: 0.25, color: '#4fc3f7', group_by: {func: max, duration: 15min, fill: zero}}
+      - type: grid
+        column_span: 2
+        cards:
+          - {type: heading, heading: 'Range, 3 days', icon: 'mdi:gas-station', grid_options: {columns: full, rows: 1}}
+          - type: custom:apexcharts-card
+            grid_options: {columns: full, rows: 5}
+            graph_span: 3d
+            header: {show: false}
+            apex_config: *apex3
+            yaxis: [{min: 0, decimals: 0, apex_config: {forceNiceScale: true, tickAmount: 4}}]
+            series:
+              - {entity: sensor.volvo_range, name: Range, unit: km, type: area, curve: stepline, stroke_width: 2, opacity: 0.2, color: '#66bb6a', extend_to: now, group_by: {func: last, duration: 15min, fill: last}}
+      - type: grid
+        column_span: 2
+        cards:
+          - {type: heading, heading: 'Tyres, 3 days', icon: 'mdi:car-tire-alert', grid_options: {columns: full, rows: 1}}
+          - type: custom:apexcharts-card
+            grid_options: {columns: full, rows: 5}
+            graph_span: 3d
+            header: {show: false}
+            apex_config:
+              <<: *apex3
+              legend: {show: true}
+            yaxis: [{min: 2, max: 3, decimals: 1}]
+            series:
+              - {entity: sensor.volvo_tyre_1, name: Tyre 1, unit: bar, curve: stepline, stroke_width: 2, color: '#4fc3f7', group_by: &t {func: last, duration: 30min, fill: last}}
+              - {entity: sensor.volvo_tyre_2, name: Tyre 2, unit: bar, curve: stepline, stroke_width: 2, color: '#9575cd', group_by: *t}
+              - {entity: sensor.volvo_tyre_3, name: Tyre 3, unit: bar, curve: stepline, stroke_width: 2, color: '#66bb6a', group_by: *t}
+              - {entity: sensor.volvo_tyre_4, name: Tyre 4, unit: bar, curve: stepline, stroke_width: 2, color: '#ffa726', group_by: *t}
+      - type: grid
+        column_span: 2
+        cards:
+          - {type: heading, heading: 'Fuel use, last kilometre (test), 3 days', icon: 'mdi:fuel', grid_options: {columns: full, rows: 1}}
+          - type: custom:apexcharts-card
+            grid_options: {columns: full, rows: 5}
+            graph_span: 3d
+            header: {show: false}
+            apex_config: *apex3
+            yaxis: [{min: 0, decimals: 0, apex_config: {forceNiceScale: true, tickAmount: 4}}]
+            series:
+              - {entity: sensor.volvo_fuel_last_km, name: Fuel use, unit: L/100km, type: area, curve: stepline, stroke_width: 2, opacity: 0.2, color: '#ffa726'}
+      - type: grid
+        column_span: 4
+        cards:
+          - {type: heading, heading: 'Door and parking, 3 days', icon: 'mdi:car-door', grid_options: {columns: full, rows: 1}}
+          - type: logbook
+            target:
+              entity_id: [binary_sensor.volvo_driver_door, sensor.volvo_last_parked]
+            hours_to_show: 72
+            grid_options: {columns: full, rows: 5}
+  - title: App and log
+    path: app
+    icon: mdi:cellphone-link
+    type: sections
+    max_columns: 4
+    sections:
+      - type: grid
+        cards:
+          - {type: heading, heading: Car to HA, icon: 'mdi:car-connected', grid_options: {columns: full, rows: 1}}
+          - type: tile
+            entity: sensor.volvo_app
+            name: App in the car
+            color: teal
+            state_content: [state, last_updated]
+            grid_options: {columns: 12}
+          - type: markdown
+            content: |
+              {% set a = 'sensor.volvo_app' %}
+              | | |
+              |:--|--:|
+              | Version | {{ state_attr(a, 'version') }} |
+              | Running for | {{ state_attr(a, 'running_min') }} min |
+              | Longest gap | {{ state_attr(a, 'longest_gap_s') }} s |
+              | Failed while on screen | {{ state_attr(a, 'failed_on_screen') }} |
+              | Failed while hidden | {{ state_attr(a, 'failed_hidden') }} |
+              | Last failure | {{ state_attr(a, 'last_failure') or 'none' }} |
+          - {type: heading, heading: Raw car values, icon: 'mdi:magnify', grid_options: {columns: full, rows: 1}}
+          - type: markdown
+            content: |
+              {% set c = 'sensor.volvo_car_values' %}
+              | | |
+              |:--|--:|
+              {% for k in ['fuel_average', 'fuel_now', 'tyre_0', 'tyre_1', 'tyre_2', 'tyre_3', 'temperature_driver'] -%}
+              | {{ k }} | {{ state_attr(c, k) }} |
+              {% endfor %}
+      - type: grid
+        column_span: 3
+        cards:
+          - {type: heading, heading: 'Log, newest lines (UTC)', icon: 'mdi:text-long', grid_options: {columns: full, rows: 1}}
+          - type: markdown
+            content: |
+              ```
+              {{ state_attr('sensor.volvo_log', 'text') or 'no log yet' }}
+              ```
+            grid_options: {columns: full}
+          - type: logbook
+            target: {entity_id: sensor.volvo_log}
+            hours_to_show: 24
+            grid_options: {columns: full, rows: 9}
