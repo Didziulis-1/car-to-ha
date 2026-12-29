@@ -61,6 +61,10 @@ int ihu_x_settings_open(void);
  * ways; 0: there is nothing to read; -1: the library is not loaded. From any thread. */
 int ihu_x_settings_page(int32_t page, uint8_t *bytes);
 void ihu_x_settings_read(int32_t *out);
+/* For src/choices.rs: a function of that library, 0 if it has none of that name; and what n of them give for one object. Only for
+ * those that take nothing and return what fits a register. Those that are 0 are passed over. */
+void *ihu_x_settings_function(const char *name);
+void ihu_x_settings_ask(void *const *functions, int32_t n, uint32_t *out);
 
 /* Latest GNSS fix delivered to the callback (QVICIFLocation vtable slot 1): VICTORIA_GNSS_LEN raw bytes,
  * i32 longitude @0 and i32 latitude @4 in thousandths of an arcsecond, then fields not known for sure.

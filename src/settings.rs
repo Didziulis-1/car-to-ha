@@ -29,13 +29,15 @@ unsafe impl Sync for Shared {} // the GUI thread only
 static STATE: Shared = Shared(Cell::new(State { stage: 0, began: 0, looked: 0, values: None, lines: 0 }));
 
 pub fn values() -> Option<Values> { STATE.0.get().values }
+/// The library answers, and has for a while.
+pub fn well() -> bool { STATE.0.get().stage == 2 }
 
 /// In bar.
 pub fn tyres(v: &Values) -> [Option<f64>; 4] {
     core::array::from_fn(|i| (40..=200).contains(&v[7 + i]).then(|| v[7 + i] as f64 * 0.025))
 }
-/// What the driver's side of the climate is set to: 8 was 19 degrees, 12 was 21 and 3 was LO, so 4 to 24 are 17 to 27. 25 for HI
-/// follows from that and was not seen. Only for a car that shows Celsius.
+/// What the driver's side of the climate is set to: 8 was 19 degrees, 12 was 21 and 3 was LO, so 4 to 24 are 17 to 27. 25 was
+/// HI. Only for a car that shows Celsius.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Set { Low, Degrees(f64), High }
 pub fn driver_set(v: &Values) -> Option<Set> {

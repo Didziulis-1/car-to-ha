@@ -42,6 +42,7 @@ it is shown only once. The user has to be an administrator, as Home Assistant le
 | `prefix` | how the names in Home Assistant begin | `volvo` |
 | `publish` | `no` to keep the settings but send nothing | `yes` |
 | `log` | `no` to send the car's values but not the app's log | `yes` |
+| `button` | a button on the car's screen, see [Buttons](#buttons). Up to eight such lines | no buttons |
 
 **3. Take it to the car.** Copy the file to a USB stick, at the top and not in a folder. It has to be called `CarToHa.txt`. Plug the stick in and open **Car to HA**. In full screen,
 the part *Home Assistant* then says *set up from the USB stick*.
@@ -59,6 +60,24 @@ Without a stick: open the app in full screen, tap **Home Assistant**, type the s
 - In Home Assistant, edit a dashboard, add a card and search for `volvo`: the entities are there within a minute of the first sending. For the car on a map, add a map card with `device_tracker.volvo_gps`.
 - They have no settings page in Home Assistant, and are gone after it restarts until the car sends again: that is how its REST API works.
 - To use it for "the car is home", take a **zone** trigger with `device_tracker.volvo_gps`, not its state.
+
+## Buttons
+
+Buttons in the app that have Home Assistant do something, such as open a gate or switch a light. They change nothing in the car. Each is a line in `CarToHa.txt`:
+
+    button = Gate | cover.gate
+    button = Hall light | light.hall
+    button = Heating on | climate.house | turn_on | ask
+
+First the name on the button, then the entity from Home Assistant, then what to do with it. That may be left out for lights, switches, covers and fans (`toggle`), scenes and
+scripts (`turn_on`), buttons (`press`) and automations (`trigger`). With `ask`, the button has to be tapped a second time within five seconds.
+
+- Covers, locks, valves and alarms always ask. For a gate that is a switch or a script in Home Assistant, write `ask` yourself.
+- **Whoever sits in the car can press them.** Put nothing there that should need a key.
+- The first three are on the open tile too. All of them are at the top of the full screen.
+- A tap is sent once. *No answer* means that it is not known whether it was done: look before you tap again. If there is no connection within 15 seconds, nothing is sent.
+- The file replaces all buttons: put it on the stick with all the lines you want, the server and the token too. With no `button` line in it, the buttons are gone.
+- They work also while **Publish to Home Assistant** is off.
 
 ## Dashboard
 
@@ -127,7 +146,7 @@ Over the internet the connection is `https`, and the server's certificate is che
   `which` has the names of those that are open; number 1 is the driver's, 2 the front passenger's, 3 behind the driver, 4 behind the passenger. And two average
   speeds of the car's own: of this trip, TA (`sensor.volvo_average_speed`), and over a long time, TM (`sensor.volvo_average_speed_long`).
 - Also sends the temperature that is set on the driver's side (`sensor.volvo_driver_temperature`, or `LO` and `HI`), and as a test whether the ignition is on
-  (`binary_sensor.volvo_ignition`) and how warm the air from the vents is (`sensor.volvo_vent_air`). They can be read only: the app changes nothing in the car.
+  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how warm the air from the vents is (`sensor.volvo_vent_air`). They can be read only: the app changes nothing in the car.
 - Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`; which wheel is which is not known yet) and the fuel use of about the last
   kilometre (`sensor.volvo_fuel_last_km`, a test), if the unit gives them.
 - Where the car was while it was offline is sent once there is a connection again, up to an hour of driving: `sensor.volvo_gps_late`, whose state is the time
@@ -135,6 +154,8 @@ Over the internet the connection is `https`, and the server's certificate is che
   into a map card. These places are kept in memory only, so they are lost if the unit goes to sleep first.
 - `sensor.volvo_car_values` has the car's bytes as they are, and the unit's own fuel and tyre numbers. What most of them
   mean is not known. Open a door or refuel, and its history shows which one changed.
+- `sensor.volvo_car_settings` has 40 things that the driver has set, as plain numbers: the fan, the air's direction, the seat heating, Start/Stop, the lights and more. What the
+  numbers mean is not known yet, and they are what is stored, not measured. Change one in the car, and its history shows which number it was.
 - Tells where the car is every ten seconds while it drives, and every thirty while it stands (at home, over `http`, always every ten).
 - `sensor.volvo_log` has the app's log, in Home Assistant's history, so that no USB stick is needed to read it: new lines with each sending, and
   what was noted offline or before a crash as soon as there is a connection. It has no position, token or address. Its `text` is in UTC.

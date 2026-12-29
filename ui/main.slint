@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { Button, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint";
-import { Pair, Row, Section, State, Theme } from "theme.slint";
+import { Act, Pair, Row, Section, State, Theme } from "theme.slint";
 import { Keyboard, Keys } from "keyboard.slint";
 import "fonts/Inter-Regular.ttf";
 import "fonts/Inter-Medium.ttf";
 import "fonts/Inter-SemiBold.ttf";
 
-export { Keys, Pair, Row, State }
+export { Act, Keys, Pair, Row, State }
 
 // a labelled value, used across the tile and the full screen
 component Readout inherits VerticalLayout {
@@ -24,6 +24,35 @@ component RawCell inherits HorizontalLayout {
     spacing: 8px;
     Text { text: root.line.name; color: Theme.dim; font-size: 13px; vertical-alignment: center; }
     Text { horizontal-stretch: 1; text: root.line.value; color: Theme.text; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
+}
+
+// the buttons for Home Assistant, some beside each other
+component Acts inherits Rectangle {
+    in property <[Act]> list;
+    in property <int> columns;
+    property <length> gap: 10px;
+    property <length> each: 58px;
+    property <length> wide: (self.width - (root.columns - 1) * root.gap) / root.columns;
+    height: ceil(root.list.length / root.columns) * (root.each + root.gap) - root.gap;
+    for act[i] in root.list: Rectangle {
+        x: mod(i, root.columns) * (root.wide + root.gap);
+        y: floor(i / root.columns) * (root.each + root.gap);
+        width: root.wide;
+        height: root.each;
+        border-radius: 14px;
+        background: act.how == 1 ? Theme.accent : touch.pressed ? Theme.track : Theme.card;
+        border-width: 1px;
+        border-color: act.how == 1 ? Theme.accent : Theme.track;
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 2px;
+            alignment: center;
+            Text { text: act.name; color: act.how == 1 ? Theme.on-accent : Theme.text; font-size: 17px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
+            if act.note != "": Text { text: act.note; color: act.how == 1 ? Theme.on-accent : Theme.dim; font-size: 13px; horizontal-alignment: center; overflow: elide; }
+        }
+        touch := TouchArea { clicked => { State.press(i); } }
+    }
 }
 
 // a labelled text field that drives the on-screen keyboard
@@ -126,7 +155,8 @@ export component Main inherits Window {
             Readout { label: "Speed"; value: State.speed; }
             Readout { label: "Heading"; value: State.heading; }
         }
-        Text { text: State.link; color: Theme.dim; font-size: 14px; horizontal-alignment: center; overflow: elide; }
+        Text { text: State.trouble != "" ? State.trouble : State.link; color: Theme.dim; font-size: 14px; horizontal-alignment: center; overflow: elide; }
+        if State.first.length > 0: Acts { list: State.first; columns: State.first.length; }
         Button { text: "Open full screen"; clicked => { root.open-full(); } }
     }
 
@@ -153,6 +183,8 @@ export component Main inherits Window {
             spacing: 10px;
             alignment: start;
             Text { text: "Car to HA " + root.version; color: Theme.dim; font-size: 13px; font-weight: 500; }
+            if State.buttons.length > 0: Acts { list: State.buttons; columns: 2; }
+            if State.trouble != "": Text { text: State.trouble; color: Theme.text; font-size: 14px; wrap: word-wrap; }
             Section {
                 title: State.ha-title;
                 note: State.link;

@@ -520,6 +520,17 @@ views:
               {% for k in ['fuel_average', 'fuel_now', 'tyre_0', 'tyre_1', 'tyre_2', 'tyre_3', 'temperature_driver'] -%}
               | {{ k }} | {{ state_attr(c, k) }} |
               {% endfor %}
+          - {type: heading, heading: What the driver has set (raw), icon: 'mdi:tune-variant', grid_options: {columns: full, rows: 1}}
+          - type: markdown
+            content: |
+              {% set s = states['sensor.volvo_car_settings'] %}
+              {% if s %}Changed {{ relative_time(s.last_changed) }} ago
+              | | |
+              |:--|--:|
+              {% for k, v in s.attributes.items() if v is number -%}
+              | {{ k | replace('_', ' ') | capitalize }} | {{ v }} |
+              {% endfor %}
+              {% else %}Nothing from the car yet: this comes with Car to HA 0.9.9.{% endif %}
       - type: grid
         column_span: 3
         cards:

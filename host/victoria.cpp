@@ -250,6 +250,7 @@ uint32_t ihu_x_victoria_number(void *object, void *function) { return ((uint32_t
 static void (*g_set_make)(void *), (*g_set_unmake)(void *);
 static int (*g_set_get[7])(void *);
 static int (*g_set_tyre)(void *, int);
+static void *g_set_dll;
 static void *volatile g_set_code;                       /* a function of it, once it is loaded */
 
 int ihu_x_settings_open(void)
@@ -262,6 +263,7 @@ int ihu_x_settings_open(void)
     wchar_t w[32];
     void *dll = LoadLibraryW(widen("AppSettingLib.dll", w, 32));
     if (!dll) { ihu_log(L"[set] AppSettingLib.dll: error %u", GetLastError()); return 0; }
+    g_set_dll = dll;
     g_set_make = (void (*)(void *))proc(dll, "??0APS_UserDataSetting@@QAA@XZ");
     g_set_unmake = (void (*)(void *))proc(dll, "??1APS_UserDataSetting@@UAA@XZ");
     for (int i = 0; i < 7; i++) g_set_get[i] = (int (*)(void *))proc(dll, names[i]);
@@ -304,6 +306,17 @@ void ihu_x_settings_read(int32_t *out)
         out[i] = !g_set_get[i] ? SETTINGS_NONE : i < 2 ? v : i < 6 ? (v & 0xff) : (int16_t)v;
     }
     for (int i = 0; i < 4; i++) out[7 + i] = g_set_tyre ? (g_set_tyre(g_room, i) & 0xff) : SETTINGS_NONE;
+    g_set_unmake(g_room);
+}
+
+void *ihu_x_settings_function(const char *name) { return g_set_dll ? proc(g_set_dll, name) : 0; }
+
+void ihu_x_settings_ask(void *const *functions, int32_t n, uint32_t *out)
+{
+    if (!g_set_make || !g_set_unmake) return;
+    memset(g_room, 0, ROOM);
+    g_set_make(g_room);
+    for (int i = 0; i < n; i++) if (functions[i]) out[i] = ((uint32_t (*)(void *))functions[i])(g_room);
     g_set_unmake(g_room);
 }
 

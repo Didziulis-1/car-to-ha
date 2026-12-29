@@ -159,6 +159,18 @@ a destination for the car's navigation (it would be the first thing that this ap
 * The list of the names in `AppSettingLib.dll` that went to Home Assistant was cut after the first 1500 of 2490, so none of the names from `?GetThirdRow...` on was seen there. Now up
   to 3000 go to the log, the last ones first. It takes about four minutes until all are there. The app only lists them and calls none.
 
+## New in 0.9.9
+
+* The ignition: it was off for nine seconds in the car, and Home Assistant was not told. Now an ignition that was off between two sendings is told as off, and as on with the next one.
+  It is known by byte 12 of the 14 alone, which was 0 in every line with the ignition off and in no other.
+* The air from the vents was given as 6.5 just after the ignition had come on. Now it is told only after ten seconds of ignition.
+* 25 for HI, which 0.9.8 took from how the other numbers go, was seen in the car.
+* 40 things that the driver has set, from `AppSettingLib.dll`, as numbers (`src/choices.rs`, `sensor.volvo_car_settings`, *Car data*, and `[choice] changed: ...` in the log). The names of
+  the functions are from the list that 0.9.8 made in a car. None had been called before, and none is known to follow the car at once. Only `Get` functions are called. The profile is a
+  number: its name is not read. Should one of them end the app, all of them are left out after the second time (`choice-tries.txt`), and the tyres and the temperature are still read.
+* Buttons for Home Assistant (`src/buttons.rs`), from lines in `CarToHa.txt`. Each tap is one `POST /api/services/...`, on a connection of its own, and never sent a second time, but for
+  a connection that the unit's firewall has refused, when nothing went out. The log has the number of the button, not its name or its entity.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its
@@ -181,6 +193,7 @@ after the test: the token in it is like a password. While it is there, it replac
 | `[car] changed car=... extra=...` | the raw bytes, each time they change. Those that change with the lever are the gear |
 | `[car] fix=... kmh=... deg=...` | what comes with each position, and the speed and heading worked out from it |
 | `[more] ...=...` | what the car's other read-only functions give, each time it changes (`src/more.rs`) |
+| `[choice] changed: ...` | what the driver has set, by name, with the number before and after |
 | `[ui] stood still for ... ms` | the app was held, as when another one is open |
 | `[car] asked for the position: 1 1`, `position` | the position works |
 | `Connect(10013)` | the unit's firewall refused. `way 1` to `way 3` say what was tried then |

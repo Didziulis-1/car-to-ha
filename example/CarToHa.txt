@@ -30,3 +30,11 @@ token = PUT YOUR TOKEN HERE
 
 # no: do not send the app's log. The car's values still go out, and a USB stick still gets the log.
 #log = yes
+
+# Buttons on the car's screen for Home Assistant, up to eight. Whoever sits in the car can press them.
+#   name | entity | what to do | ask
+# What to do may be left out for lights, switches, covers, scenes, scripts and buttons.
+# ask: it has to be tapped twice. Covers, locks and alarms always ask.
+#button = Gate | cover.gate
+#button = Hall light | light.hall
+#button = Heating on | climate.house | turn_on | ask

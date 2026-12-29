@@ -8,11 +8,20 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::http;
+use crate::{choices, http};
 use crate::settings::{self, Set};
 use crate::telemetry::{any_open, hex, Telemetry, BOOT, ROOF, SEATS, WINDOWS};
 use crate::trip::{iso, Report};
 use crate::unit;
+
+/// A text file as Notepad may save it.
+pub fn decode(raw: &[u8]) -> String {
+    match raw {
+        [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(raw).into_owned(),
+    }
+}
 
 /// Where to publish. Saved in the "ha" record as six lines: host, port, token, prefix, enabled, log.
 #[derive(Clone)]
@@ -44,8 +53,11 @@ impl Config {
     }
 
     /// The settings to publish with: present only when enabled and complete.
-    pub fn active() -> Option<Config> {
-        let mut c = Self::stored().filter(|c| c.enabled && !c.host.is_empty() && !c.token.is_empty())?;
+    pub fn active() -> Option<Config> { Self::complete().filter(|c| c.enabled) }
+
+    /// For the buttons, also while nothing is published.
+    pub fn complete() -> Option<Config> {
+        let mut c = Self::stored().filter(|c| !c.host.is_empty() && !c.token.is_empty())?;
         let port = c.port; // a record of an older version may have any text there
         c.set_address(Some(port)).ok()?;
         Some(c)
@@ -54,12 +66,7 @@ impl Config {
     /// The settings from the text file on a USB stick, or what is wrong with it. Lines of "name = value", in any order;
     /// "#" starts a remark. Server and token must both be there: a file with a server alone would make the app send the
     /// token it has to whatever server a stranger's stick names.
-    pub fn from_text(raw: &[u8]) -> Result<Config, &'static str> {
-        let text = match raw {
-            [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
-            [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-            _ => String::from_utf8_lossy(raw).into_owned(),
-        };
+    pub fn from_text(text: &str) -> Result<Config, &'static str> {
         let mut c = Config { host: String::new(), port: 8123, token: String::new(), prefix: "volvo".into(), enabled: true, log: true };
         let yes = |v: &str| !matches!(v.to_ascii_lowercase().as_str(), "no" | "off" | "0" | "false");
         let mut port = "";
@@ -198,6 +205,11 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
         if let Some(l) = settings::last_km(v) {
             add("sensor", "fuel_last_km", format!("{l:.1}"), "\"unit_of_measurement\":\"L/100km\",\"icon\":\"mdi:fuel\",\"friendly_name\":\"Fuel use, last kilometre (test)\"".into());
         }
+    }
+    if !t.choices.is_empty() {
+        let a = choices::json(&t.choices);
+        let sum = unit::checksum([a.as_bytes(), &[]]);
+        add("sensor", "car_settings", format!("\"{sum:08x}\""), a + ",\"icon\":\"mdi:tune-variant\",\"friendly_name\":\"Car settings (for finding out)\"");
     }
     // the bytes as they are, so that what they mean can be found out at home: do something in the car, then see which one changed
     if let Some(car) = &t.raw_car {

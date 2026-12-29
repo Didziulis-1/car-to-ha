@@ -49,6 +49,8 @@ HA_TLS = record(b'https://ha.example.org\n443\nTESTTOKEN123\nvolvo\n0')
 TEST, SAVE, LOG = '540,631', '655,631', '80,631'         # with the part Home Assistant open
 EYE, TOKEN = '669,500', '300,500'
 HA_HEAD, CAR_HEAD = '380,155', '380,262'                # a tap there opens a part, or closes it
+BUTTONS = record(b'button=Gate|cover.gate|cover.toggle|ask\nbutton=\xc5\xa0viesa|light.hall|light.toggle\nbutton=Heating|climate.house|climate.turn_on\nbutton=Evening|scene.evening|scene.turn_on\n')
+GATE, LIGHT, TILE_LIGHT = '200,150', '560,150', '380,725'
 OPEN_HA, OPEN_CAR = f'--tap 1,{HA_HEAD}', f'--tap 1,{CAR_HEAD}'
 HA_LAN = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n1')
 HERE = '--car 51.4779,-0.0015'                          # a stand-in for the car's library (Greenwich)
@@ -142,6 +144,30 @@ SCENES = {
     'opened-shortly': (f'{HERE} --opens 2=13 --shuts 2=13.4 --state 0.3,4 --exit-after 24', ['"state":"on","attributes":{"door_2":"shut","door_3":"open"'], {'ha.a': HA_ON}),
     'opened-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --opens 2=9 --shuts 2=9.4 --state 0.3,4 --exit-after 36', ['"state":"on","attributes":{"door_2":"shut","door_3":"open"'], OUT_ON),
     'ignition': (f'{HERE} --ignition-off 13 --state 0.3,4 {OPEN_CAR} --shot 17,a.png --exit-after 19', ['"state":"on","attributes":{"icon":"mdi:key-variant"', '"state":"off","attributes":{"icon":"mdi:key-variant"'], {'ha.a': HA_ON}),
+    # off for a moment, between two sendings: told as off, and then as on. The air is told only when the ignition has been on for a while
+    'ignition-shortly': (f'{HERE} --ignition-off 13 --ignition-on 13.6 --state 0.3,4 --exit-after 40', ['volvo_vent_air'], {'ha.a': HA_ON}, ['"state":6.5,']),
+    # what the driver has set: all of it, a change told at once, a unit that lacks some, and one where asking ends the app
+    'choices': (f'{HERE} --tls good.pem --settings --choose 0,GetSpeedLimit,300 --choose 34,GetSeatHeatDriverSetting,3 --state 0.3,4 {OPEN_CAR} --shot 38,a.png --exit-after 45',
+                ['[choice] goes well', 'sensor.volvo_car_settings HTTP', '"fan_level":1,"air_conditioning":1', '"speed_limit":300,', '"brakes":1,"icon"', '[choice] changed: seat_heat_driver 1 -> 3', '"seat_heat_driver":3,'], OUT_ON),
+    'choices-less': (f'{HERE} --settings --no-export GetFanLevelFrontSetting --state 0.3,4 --exit-after 36', ['misses ?GetFanLevelFrontSetting@APS', '{"air_conditioning":1'], {'ha.a': HA_ON}, ['fan_level']),
+    'choices-end-it': (f'{HERE} --settings --choice-crash --state 0.3,4 --exit-after 45', ['[choice] asks'], {'ha.a': HA_ON, 'choice-tries.txt': VERSION + b' 1'}, ['[choice] goes well']),
+    'choices-left-out': (f'{HERE} --settings --choice-crash --fuel 97,212,0,104 --state 0.3,4 --exit-after 40', ['[choice] left out', 'sensor.volvo_tyre_1 HTTP'], {'ha.a': HA_ON, 'choice-tries.txt': VERSION + b' 2'}, ['[choice] asks', 'car_settings']),
+    # the buttons for Home Assistant. A gate needs a second tap, in time, and one that is no bounce; whatever goes wrong, it is sent once
+    'button': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{LIGHT} --shot 3.5,b.png --exit-after 6', ['sent POST /api/services/light/toggle HTTP', '{"entity_id":"light.hall"}', '[ha] button 2: done'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['cover', '/api/states']),
+    'button-ask': (f'--state 0.3,4 --tap 2,{GATE} --shot 2.8,a.png --tap 3.3,{GATE} --shot 4.6,b.png --exit-after 6', ['sent POST /api/services/cover/toggle HTTP', '{"entity_id":"cover.gate"}', '[ha] button 1: done'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['light.hall"']),
+    'button-ask-late': (f'--state 0.3,4 --tap 2,{GATE} --tap 8,{GATE} --shot 8.8,a.png --exit-after 10', ['first frame'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['sim: sent']),
+    'button-ask-bounce': (f'--state 0.3,4 --tap 2,{GATE} --tap 2.25,{GATE} --exit-after 5', ['first frame'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['sim: sent']),
+    'button-ask-other': (f'--state 0.3,4 --tap 2,{GATE} --tap 3,{LIGHT} --tap 4,{GATE} --exit-after 7', ['[ha] button 2: done'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['cover.gate"']),
+    'button-tile': (f'{HERE} --state 0.3,3 --shot 2,a.png --tap 3,{TILE_LIGHT} --shot 4.5,b.png --exit-after 6', ['[ha] button 2: done'], {'ha.a': HA_ON, 'buttons.a': BUTTONS}, ['PROBLEM']),
+    'button-refused': (f'--services 400 --state 0.3,4 --tap 2,{LIGHT} --shot 4,a.png --exit-after 8', ['button 2: refused 400'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}),
+    'button-unknown': (f'--services 1 --state 0.3,4 --tap 2,{LIGHT} --shot 4,a.png --exit-after 8', ['button 2: no answer'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}),
+    'button-offline': (f'--net-error 10060 --state 0.3,4 --tap 2,{LIGHT} --exit-after 8', ['button 2: not sent 10060'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['sim: sent']),
+    'button-firewall': (f'--firewall 3 --state 0.3,4 --tap 2,{LIGHT} --exit-after 14', ['way 3', '[ha] button 2: done'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}),
+    'button-https': (f'--tls good.pem --state 0.3,4 --tap 2,{LIGHT} --exit-after 10', ['secure connection', '[ha] button 2: done'], {'ha.a': HA_TLS, 'buttons.a': BUTTONS}),
+    'stick-buttons': (f'--state 0.3,4 --shot 4,a.png --exit-after 6', ['[ha] 4 buttons'],
+                      {'ha.a': HA_OFF, 'UH1/CarToHa.txt': 'server = 127.0.0.1\ntoken = NEWTOKEN.a-b_c\npublish = no\nbutton = Gate | cover.gate\nbutton: Šviesa | light.hall\n#button = X | light.x\nButton = Heating | climate.house | turn_on\nbutton = Evening | scene.evening |'.encode()}),
+    'stick-no-buttons': (f'--state 0.3,4 --shot 4,a.png --exit-after 6', ['[ha] 0 buttons'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS, 'UH1/CarToHa.txt': b'server = 127.0.0.1\ntoken = NEWTOKEN.a-b_c\npublish = no\n'}),
+    'stick-bad-button': (f'--state 0.3,4 --shot 4,a.png --exit-after 6', ['CarToHa.txt: button 2 needs an action'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS, 'UH1/CarToHa.txt': b'server = 127.0.0.1\ntoken = NEWTOKEN.a-b_c\nbutton = A | light.a\nbutton = Front | lock.front\n'}, ['set up from']),
     'set-temperature': (f'{HERE} --settings --fuel 97,212,0,104 --set-temperature 8 --opens 1=13,2=13,3=13,4=13,6=13,7=13,8=13,9=13 --state 0.3,4 {OPEN_CAR} --shot 34,a.png --exit-after 36', ['sensor.volvo_driver_temperature HTTP', '"state":19.0,'], {'ha.a': HA_ON}),
     'set-low': (f'{HERE} --settings --fuel 97,212,0,104 --set-temperature 3 --state 0.3,4 --exit-after 36', ['"state":"LO","attributes":{"icon"'], {'ha.a': HA_ON}),
     'hidden': (f'{HERE} --state 0.3,4 --state 13,3 --state 13.6,2 --exit-after 24', ['"state":"on screen"', '"state":"hidden"'], {'ha.a': HA_ON}),
@@ -238,7 +264,8 @@ SCENES = {
 # what must be kept in the end: the settings, and the file that counts the tries
 SETTINGS = {'stick': b'127.0.0.1\n8123\nNEWTOKEN.a-b_c\nvolvo\n1\n1', 'stick-utf16': b'127.0.0.1\n8124\nNEWTOKEN.a-b_c\nv60\n0\n1',
             'log-off': HA_NO_LOG[16:], 'log-off-stick': b'127.0.0.1\n8123\nNEWTOKEN.a-b_c\nvolvo\n1\n0', 'log-off-tap': HA_NO_LOG[16:], 'log-on-again': HA_ON[16:] + b'\n1',
-            'https': b'https://ha.example.org\n443\nNEWTOKEN.a-b_c\nvolvo\n1\n1', 'stick-no-token': HA_OFF[16:], 'stick-http-out': HA_OFF[16:], 'stick-bad-token': HA_OFF[16:]}
+            'https': b'https://ha.example.org\n443\nNEWTOKEN.a-b_c\nvolvo\n1\n1', 'stick-no-token': HA_OFF[16:], 'stick-http-out': HA_OFF[16:], 'stick-bad-token': HA_OFF[16:], 'stick-bad-button': HA_OFF[16:]}
+KEPT_BUTTONS = {'stick-buttons': BUTTONS[16:], 'stick-no-buttons': b'', 'stick-bad-button': BUTTONS[16:]}
 TRIES = {'car': b'0', 'car-ends-it': b'2', 'held-back': b'1', 'no-library': b'1'}
 
 
@@ -289,17 +316,27 @@ def scene(name):
                        capture_output=True, text=True, timeout=90)
     log = p.stdout + p.stderr
     (d / 'log.txt').write_text(log)
-    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'more-ends-it', 'fuel-ends-it', 'find-loaded-ends-it') else 0))
+    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'more-ends-it', 'fuel-ends-it', 'find-loaded-ends-it', 'choices-end-it') else 0))
     bad += [f'no {t!r} in the log' for t in want if t not in log] + [f'{t!r} is in the log' for t in never if t in log]
     if name in SETTINGS:
         kept = max((f.read_bytes() for f in data.glob('ha.?')), key=lambda b: struct.unpack('<I', b[4:8]), default=b'')[16:]
         if kept != SETTINGS[name]:
             bad.append(f'settings kept: {kept}')
         bad += [f'{f} was changed' for f, raw in seed.items() if '/' in f and (d / 'root' / f).read_bytes() != raw]
+    if name in KEPT_BUTTONS:
+        kept = max((f.read_bytes() for f in data.glob('buttons.?')), key=lambda b: struct.unpack('<I', b[4:8]), default=b'')[16:]
+        if kept != KEPT_BUTTONS[name]: bad.append(f'buttons kept: {kept}')
+    if name.startswith('button') and log.count('sent POST /api/services/') > 1: bad.append('sent more than once')
+    if name == 'ignition-shortly':
+        told_on = re.findall(r'volvo_ignition HTTP.*?"state":"(\w+)"', log)
+        if told_on != ['on', 'off', 'on']: bad.append(f'ignition told: {told_on}')
+        if 0 <= log.find('volvo_vent_air') < log.find('[ha] published'): bad.append('the air was told at once')
+    if name == 'choices-end-it' and (data / 'choice-tries.txt').read_bytes() != VERSION + b' 2': bad.append('the try is not counted')
     if name in TRIES and (data / 'car-tries.txt').read_bytes() != TRIES[name]:
         bad.append(f'tries: {(data / "car-tries.txt").read_bytes()}')
     written = b''.join(f.read_bytes() for f in (d / 'root').rglob('*.log')).decode('ascii', 'replace')
     if not written: bad.append('no log')
+    if name.startswith(('button', 'stick-b', 'stick-no-b')) and any(w in written for w in ('cover.gate', 'light.hall', 'Gate', 'Heating')): bad.append('the buttons are named in the log')
     bad += [f'{t} is in the app\'s own log' for t in ('51.477', '185320440', 'TESTTOKEN', 'NEWTOKEN', '192.168.1.50', '10.9.8.7', 'ha.example') if t in written]
     bad += [f'no {s}' for s in re.findall(r'\w+\.png', SCENES[name][0]) if not (d / s).exists()]
     bad += [f'{f} is not on the USB stick' for f in ('CarToHa.log', 'CarToHa-before.log') if name != 'car-ends-it' and not (d / 'root/UH1' / f).exists()]
@@ -417,6 +454,12 @@ def pictures():
         bad.append('no keyboard')
     # the last lines of the page are the place of the keyboard, too
     bad += [f'parts: {n} is not closed again' for n, p in (('the car data', c), ('Home Assistant', e)) if p.crop((10, 56, 758, 912)).tobytes() != a.crop((10, 56, 758, 912)).tobytes()]
+    # the buttons: four in two rows, and the first three on the tile; the one that waits for its second tap is lit
+    for n, (x, y) in {'gate': (200, 150), 'light': (560, 150), 'heating': (200, 245), 'evening': (560, 245)}.items():
+        if not light(pic('button/a.png'), x - 100, x + 100, y - 14, y + 14): bad.append(f'no button {n}')
+    if not all(light(pic('button-tile/a.png'), x - 60, x + 60, 712, 738) for x in (150, 380, 610)): bad.append('no buttons on the tile')
+    lit = lambda p: p.getpixel((60, 150)) != pic('button/a.png').getpixel((60, 150))
+    if not lit(pic('button-ask/a.png')) or lit(pic('button-ask/b.png')): bad.append('the button does not ask')
     # the whole form fits, down to the button that saves
     accent = lambda p, x, y: p.getpixel((x, y))[2] > 230 and p.getpixel((x, y))[1] < 215
     row = lambda p, y: sum(min(p.getpixel((x, y))) > 180 for x in range(60, 620))
@@ -456,7 +499,10 @@ ROM_FILE.write_bytes(ROM)
 with ThreadPoolExecutor(8) as pool:
     # the longest first, so that none is left over to run alone at the end
     order = sorted(only or SCENES, key=lambda n: -float(re.search(r'--exit-after ([\d.]+)', SCENES[n][0])[1]))
-    done = dict(zip(order, pool.map(scene, order)))
+    def one(name):
+        try: return scene(name)
+        except Exception as e: return [f'the check itself failed: {e!r}']      # and the others go on
+    done = dict(zip(order, pool.map(one, order)))
 results = {name: done[name] for name in SCENES if name in done}
 results['pictures'] = pictures() if not any(results.values()) else ['not looked at']
 for name, bad in results.items():

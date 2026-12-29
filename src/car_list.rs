@@ -3,7 +3,7 @@
 
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 
-use crate::{more, settings, telemetry::{self, Telemetry}, trip::{iso, Report}};
+use crate::{choices, more, settings, telemetry::{self, Telemetry}, trip::{iso, Report}};
 
 pub type Line = (String, String);
 const NONE: &str = "—";
@@ -59,6 +59,7 @@ pub fn raw(t: &Telemetry) -> Vec<Line> {
         const NAMES: [&str; 11] = ["Fuel, average of ?", "Fuel, last km", "Fuel unit", "Speed unit", "Distance unit", "Temperature unit", "Driver's temperature", "Tyre 1", "Tyre 2", "Tyre 3", "Tyre 4"];
         all.extend(NAMES.iter().zip(v).filter(|(_, n)| **n != settings::NONE).map(|(name, n)| line(name, Some(n.to_string()))));
     }
+    all.extend(choices::lines(&t.choices).map(|(name, n)| line(name, Some(n.to_string()))));
     if let Some(car) = &t.raw_car {
         for (i, b) in car.chunks_exact(4).enumerate() {
             let what = match i * 4 { 0 => " day 1, night 2", 16 => " speed unit", 20 => " distance unit", 24 => " fuel, average", 28 => " average speed", 32 => " fuel, last km", 36 => " range", _ => "" };

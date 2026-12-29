@@ -12,7 +12,9 @@ slint::include_modules!();
 #[allow(dead_code)] mod telemetry;
 #[allow(dead_code)] mod sys;
 #[allow(dead_code)] mod http;
+mod buttons;
 mod car_list;
+mod choices;
 mod find;
 mod ha;
 mod journal;
@@ -165,9 +167,13 @@ fn look_at_stick(ui: &Main) {
     let sum = unit::checksum([&raw, &[]]).max(1);
     if SEEN.swap(sum, Relaxed) == sum { return }
     let s = ui.global::<State>();
-    match ha::Config::from_text(&raw) {
-        Ok(cfg) => {
+    let text = ha::decode(&raw);
+    let all = ha::Config::from_text(&text).map_err(String::from).and_then(|cfg| Ok((cfg, buttons::from_text(&text)?)));
+    match all {
+        Ok((cfg, new)) => {
             use_settings(&cfg);
+            log(&format!("[ha] {} buttons", new.len()));
+            buttons::replace(new); // all of them: with a file that has none, they are gone
             load_settings(ui);
             s.set_ha_title("Home Assistant: set up from the USB stick".into());
             log("[ha] set up from the USB stick");
@@ -220,6 +226,8 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.on_open_full(|| unsafe { host_full_screen() });
     load_settings(&ui);
+    buttons::load();
+    ui.global::<State>().on_press(|i| buttons::tap(i as usize));
     let weak = ui.as_weak();
     ui.global::<State>().on_save_settings(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -380,6 +388,40 @@ fn end_test(text: &str, tested: &ha::Config) {
     s.set_test(if !now { "".into() } else if text.starts_with("It works") && !saved { format!("{text}. Now press Save").into() } else { text.into() });
 }
 
+/// A tap on one of the buttons. It goes before all else, but not beside it: see BUSY.
+fn press_tick() {
+    if BUSY.load(Relaxed) { return }
+    let Some(p) = buttons::next() else { return };
+    let which = p.which;
+    let Some(cfg) = ha::Config::complete() else { return buttons::end(which, buttons::End::NotSent(401)) };
+    BUSY.store(true, Relaxed);
+    log(&format!("[ha] button {}", which + 1)); // never its name or its entity: the log is meant to be shown to others
+    let (t, asked, button) = (now(), cfg.clone(), p.button.clone());
+    let mut p = Some(p);
+    let started = unit::background(move |_| buttons::send(&cfg, &button), move |news| {
+        let unit::News::Done(how) = news else { return };
+        BUSY.store(false, Relaxed);
+        let ms = now().wrapping_sub(t);
+        log(&format!("[ha] button {}: {} after {ms} ms", which + 1, match how {
+            buttons::End::Done => "done".into(),
+            buttons::End::Refused(n) => format!("refused {n}"),
+            buttons::End::NotSent(n) => format!("not sent {n}"),
+            buttons::End::Unknown => "no answer".into(),
+        }));
+        // refused by the unit's own firewall: the way is opened, and as nothing went out it may go once more
+        if how == buttons::End::NotSent(10013) && ask_permit(&asked) { if let Some(p) = p.take() { return buttons::again(p) } }
+        if how == buttons::End::Done { WAY_WORKED.store(true, Relaxed); WAY_ROUNDS.store(0, Relaxed) }
+        buttons::end(which, how);
+    });
+    if started.is_none() { BUSY.store(false, Relaxed); buttons::end(which, buttons::End::NotSent(0)) }
+}
+fn show_buttons(st: &State) {
+    let all: Vec<Act> = buttons::shown().into_iter().map(|(name, note, how)| Act { name: name.into(), note: note.into(), how }).collect();
+    show(&st.get_first(), all[..all.len().min(3)].to_vec(), |m| st.set_first(m));
+    show(&st.get_buttons(), all, |m| st.set_buttons(m));
+    st.set_trouble(buttons::trouble().into());
+}
+
 /* ---- what is sent only when it has changed ---- */
 
 struct Sent { sum: u32, when: u32, entity: String }
@@ -448,7 +490,7 @@ fn publish_tick() {
     static EVERY: AtomicU32 = AtomicU32::new(10_000);
     static SOON: AtomicBool = AtomicBool::new(false);
     let t = now();
-    if telemetry::news() { SOON.store(true, Relaxed) }
+    if telemetry::news() | choices::news() { SOON.store(true, Relaxed) }
     let wait = if SOON.load(Relaxed) { AGAIN_SOON_MS } else { EVERY.load(Relaxed) };
     let gone = t.wrapping_sub(LAST.load(Relaxed));
     // not after a failure: that has its own pace, below
@@ -530,7 +572,9 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
     if let Some(line) = telemetry::watch() { log(&line) }
     more::beat(STARTED.load(Relaxed), &|s| log(s));
     settings::beat(&|s| log(s));
+    choices::beat(&|s| log(s));
     find::beat(&|s| log(s));
+    press_tick();
     test_tick();
     keep_way();
     publish_tick();
@@ -558,6 +602,7 @@ fn show<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, lines: Vec<T>, set: im
         static UI: AtomicU32 = AtomicU32::new(0);
         static LOG: AtomicU32 = AtomicU32::new(0);
         let st = a.ui.global::<State>();
+        show_buttons(&st);
         // at once when the list was opened for the first time
         if t.wrapping_sub(UI.load(Relaxed)) >= 500 || st.get_car_open() && st.get_known().row_count() == 0 {
             UI.store(t, Relaxed);

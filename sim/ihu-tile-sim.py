@@ -136,7 +136,8 @@ class TileSim(S.Sim):
             return getattr(self, 'v_' + name.split('@@')[0].lstrip('?').replace('@', '_'), None) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
         if dll == APS:
             short = {'??0': 'make', '??1': 'unmake'}.get(name[:3]) or name.split('@')[0].lstrip('?')
-            return getattr(self, 's_' + short, None) if short not in self.o.no_export else None
+            if short in self.o.no_export: return None
+            return getattr(self, 's_' + short, None) or (self.choice(short, name[-4]) if re.fullmatch(r'\?Get\w+@APS_UserDataSetting@@QAA[EF]XZ', name) else None)
         if dll == 'iphlpapi.dll': return getattr(self, 'i_' + name, None)
         if dll == 'fwpuclnt.dll': return getattr(self, 'f_' + name, None)
         if dll in QT or dll == IVI:
@@ -236,10 +237,13 @@ class TileSim(S.Sim):
             get, admin = head.startswith(b'GET '), re.match(rb'POST /api/(states|template)', head)
             if get and n: self.problem('a GET with a body')
             status = 401 if admin and self.o.not_admin else self.o.log_status if b'_log HTTP' in head and self.o.http == 200 else self.o.http
+            action = head.startswith(b'POST /api/services/')
+            if action and self.o.services > 1: status = self.o.services
             body = b'{"message":"API running."}' if get and not self.o.other_server else b'{"a":1}'
             if len(rest) < n: break
             print('sim: sent', (head + b' |  | ' + rest[:n]).decode().replace('\r\n', ' | '))
             so['in'] = rest[n:]
+            if action and self.o.services == 1: continue
             out += f'HTTP/1.1 {status} X\r\n'.encode() + (b'Transfer-Encoding: chunked\r\n\r\n%x\r\n%b\r\n2;x=y\r\n%b\r\n0\r\n\r\n' % (len(body) - 2, body[:-2], body[-2:]) if so['tls'] else b'Content-Length: %d\r\n\r\n%b' % (len(body), body))
         return out
     def ws2_send(self, s, buf, length, flags, *_):
@@ -319,6 +323,14 @@ class TileSim(S.Sim):
     def s_GetDistanceLongUnit(self, this, *_): self.aps(this); return 0xABCDEF01
     def s_GetTempUnit(self, this, *_): self.aps(this); return 0xABCDEF00
     def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCD0000 | self.o.set_temperature & 0xFFFF    # a short
+    def choice(self, short, kind):
+        """what the driver has set: 1, or as --choose says; above its byte, or its 16 bits, is rubbish"""
+        def get(this, *_):
+            self.aps(this)
+            if self.o.choice_crash: raise S.GuestExit(5)
+            n = next((int(v) for t, k, v in reversed(self.o.choose) if k == short and float(t) <= self.now()), 1)
+            return 0xABCDEF00 | n if kind == 'E' else 0xABCD0000 | n
+        return get
     def s_GetTirePressure(self, this, which, *_): self.aps(this); return 0xABCDEF00 | self.o.fuel[3] + which
     def fixes(self):
         """a position every second, from a car that stands or goes straight on"""
@@ -331,7 +343,7 @@ class TileSim(S.Sim):
         lat, lon = lat + m * math.cos(math.radians(deg)) / 111195, lon + m * math.sin(math.radians(deg)) / 111195 / math.cos(math.radians(lat))
         u = lambda deg: round(deg * 3_600_000) & 0xFFFFFFFF
         self.todo.append((self.r32(self.r32(self._vcb) + 4), self._vcb, u(lon), u(lat), 0x100D09))        # the rest as it came in the car, but for the time
-    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, *((1 if i < 5 else 3) if self.o.opens.get(i, 1e9) <= self.now() < self.o.shuts.get(i, 1e9) else (2 if i < 5 else 1) for i in range(1, 10)), *((0xE1, 0, 2, 0) if self.now() < self.o.ignition_off else bytes(4))]) if self.now() >= 1 else bytes(14)); return out
+    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, *((1 if i < 5 else 3) if self.o.opens.get(i, 1e9) <= self.now() < self.o.shuts.get(i, 1e9) else (2 if i < 5 else 1) for i in range(1, 10)), *((0xE1, 0, 2, 0) if not self.o.ignition_off <= self.now() < self.o.ignition_on else (65, 0, 0, 0) if self.o.ignition_on < 1e9 else bytes(4))]) if self.now() >= 1 else bytes(14)); return out
     def v_GetInstance_QVICIFLocation(self, *_): return self.__dict__.setdefault('_vloc', self.alloc(16))
     def v_Initialize_QVICIFLocation(self, *_): return 0
     def v_SetOnEventCallback_QVICIFLocation(self, this, cb, *_): self._vcb = cb; return 0xABCD01      # a bool: the rest is rubbish
@@ -726,6 +738,10 @@ def main():
     ap.add_argument('--other-server', action='store_true')
     ap.add_argument('--shuts', type=lambda s: {int(i): float(t) for i, t in (x.split('=') for x in s.split(','))}, default={}, metavar='I=T,...', help='when it is shut again')
     ap.add_argument('--ignition-off', type=float, default=1e9, metavar='T')
+    ap.add_argument('--ignition-on', type=float, default=1e9, metavar='T', help='when it is on again')
+    ap.add_argument('--choose', action='append', default=[], type=lambda s: s.split(','), metavar='T,NAME,N', help='from then on the function NAME of AppSettingLib.dll gives N')
+    ap.add_argument('--choice-crash', action='store_true', help='asking for such a one ends the program')
+    ap.add_argument('--services', type=int, default=0, help='what an action of Home Assistant is answered with; 1: not at all')
     ap.add_argument('--set-temperature', type=int, default=-5, metavar='N', help="the driver's, as the library gives it")
     ap.add_argument('--settings', action='store_true', help='the unit has AppSettingLib.dll')
     ap.add_argument('--rom', metavar='FILE', help='the list of names that AppSettingLib.dll has in the memory')

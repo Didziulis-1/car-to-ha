@@ -90,6 +90,8 @@ pub struct Telemetry {
     pub raw_gnss: Option<[u8; 24]>,
     /// src/settings.rs
     pub settings: Option<crate::settings::Values>,
+    /// src/choices.rs
+    pub choices: crate::choices::Values,
 }
 
 impl Telemetry {
@@ -196,10 +198,10 @@ pub fn sample() -> Telemetry {
     }
 }
 
-struct Watch { motion: Motion, trip: Trip, open: [Option<bool>; OPENINGS], averages: [Option<u8>; 2], news: bool, opened: Opened, ignition: Option<bool>, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
+struct Watch { motion: Motion, trip: Trip, open: [Option<bool>; OPENINGS], averages: [Option<u8>; 2], news: bool, opened: Opened, ignition: Option<bool>, on_since: u32, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
 struct Shared(RefCell<Watch>);
 unsafe impl Sync for Shared {} // the GUI thread only
-static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), open: [None; OPENINGS], averages: [None; 2], news: false, opened: [false; OPENINGS], ignition: None, seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
+static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), open: [None; OPENINGS], averages: [None; 2], news: false, opened: [false; OPENINGS + 1], ignition: None, on_since: 0, seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
 /// About a megabyte of log. It is for finding out what the bytes mean, not for ever.
 const MOST_LINES: u32 = 6000;
 
@@ -234,7 +236,8 @@ pub fn watch() -> Option<String> {
         w.open[i] = open;
     }
     if let Some(on) = ignition(&extra).filter(|_| has_extra) {
-        if w.ignition.is_some_and(|before| before != on) { w.news = true }
+        if w.ignition.is_some_and(|before| before != on) { w.news = true; w.opened[IGNITION_OFF] |= !on }
+        if on && w.ignition != Some(true) { w.on_since = t }
         w.ignition = Some(on);
     }
     if let Some((which, kmh)) = average(&car).filter(|_| has_car) { w.averages[which] = Some(kmh) }
@@ -280,13 +283,16 @@ fn openings(extra: &[u8; 14]) -> [Option<bool>; OPENINGS] {
 /// Whether any of them is open; None: nothing is known of any.
 pub fn any_open(some: &[Option<bool>]) -> Option<bool> { some.iter().flatten().copied().reduce(|a, b| a || b) }
 
-/// Those that have been opened since the last sending.
-pub type Opened = [bool; OPENINGS];
+/// Those that have been opened since the last sending, and last whether the ignition was switched off.
+pub type Opened = [bool; OPENINGS + 1];
+const IGNITION_OFF: usize = OPENINGS;
 
-/// The last four bytes are all zero when the ignition is off, and never while it is on. Seen once, for three minutes.
+/// Byte 12 is zero when the ignition is off, and never while it is on. Seen twice in a car: for three minutes, and for nine seconds.
 fn ignition(extra: &[u8; 14]) -> Option<bool> {
-    extra[..OPENINGS].iter().any(|b| *b != 0).then(|| extra[10..].iter().any(|b| *b != 0))
+    extra[..OPENINGS].iter().any(|b| *b != 0).then(|| extra[12] != 0)
 }
+/// The air is not to be believed before: it was 6.5 just after the ignition had come on, and then 20 and more.
+const AIR_AFTER_MS: u32 = 10_000;
 /// Bytes 10 and 11, in tenths of a degree. It rose to 46 with the heat at its most and fell to 21 with it at its least: so most
 /// likely the air that is blown out. Not proven, and not the air outside.
 fn vent_air(extra: &[u8; 14]) -> Option<f64> {
@@ -323,7 +329,7 @@ pub fn set_trip(r: trip::Report) { WATCH.0.borrow_mut().trip.report = r }
 pub fn news() -> bool { core::mem::take(&mut WATCH.0.borrow_mut().news) }
 
 /// For Home Assistant. What was opened and is shut again already is still told as open, once, and then as shut with the next sending.
-/// Also returns what was opened, for `not_told`.
+/// The same for an ignition that was off for a moment. Also returns what was opened, for `not_told`.
 pub fn sample_to_send() -> (Telemetry, Opened) {
     let mut t = sample();
     let mut w = WATCH.0.borrow_mut();
@@ -332,22 +338,26 @@ pub fn sample_to_send() -> (Telemetry, Opened) {
         *open = Some(true);
         w.news = true;
     }
+    if opened[IGNITION_OFF] && t.ignition == Some(true) { t.ignition = Some(false); w.news = true }
     t.door = t.open[0];
     (t, opened)
 }
 /// That sending did not get through.
 pub fn not_told(opened: Opened) {
     let mut w = WATCH.0.borrow_mut();
-    for i in 0..OPENINGS { w.opened[i] |= opened[i] }
+    for (now, was) in w.opened.iter_mut().zip(opened) { *now |= was }
 }
+
+fn air_known() -> bool { let w = WATCH.0.borrow(); w.ignition == Some(true) && now().wrapping_sub(w.on_since) >= AIR_AFTER_MS }
 
 fn sample_live() -> Telemetry {
     let mut t = Telemetry::default();
     let mut car = [0u8; 40];
     if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car); t.range_km = range(&car); t.day = day(&car) }
     let mut extra = [0u8; 14];
-    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.raw_extra = Some(extra); t.ignition = ignition(&extra); t.vent_air = vent_air(&extra); t.open = openings(&extra); t.door = t.open[0] }
+    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.raw_extra = Some(extra); t.ignition = ignition(&extra); t.vent_air = vent_air(&extra).filter(|_| air_known()); t.open = openings(&extra); t.door = t.open[0] }
     t.settings = crate::settings::values();
+    t.choices = crate::choices::values();
     let mut g = [0u8; 24];
     if unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } != 0 {
         t.position = place(&g);

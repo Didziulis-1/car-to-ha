@@ -15,6 +15,9 @@ export global Theme {
 export struct Row { name: string, value: string }
 export struct Pair { left: Row, right: Row }
 
+// a button for Home Assistant. how: 0 as usual, 1 waits for the second tap, 2 is being sent, 3 done, 4 not done
+export struct Act { name: string, note: string, how: int }
+
 // The app's shared state. Whatever stands under an `if` is made anew each time, so it cannot live there.
 export global State {
     // live telemetry, pushed from src/lib.rs
@@ -29,6 +32,11 @@ export global State {
     in property <[Row]> known;              // all car data, src/car_list.rs. Only kept up while car-open
     in property <[Pair]> raw;
 
+    in property <[Act]> buttons;            // src/buttons.rs
+    in property <[Act]> first;              // those that the tile has room for
+    in property <string> trouble;           // more about one that did not go well
+    callback press(int);
+
     in property <string> ha-title: "Home Assistant";
     // Home Assistant settings, two-way with the fields; saved by save-settings()
     in-out property <string> ha-host;
@@ -40,7 +48,7 @@ export global State {
     in-out property <string> test;          // how the last test went, or that it was saved
     in-out property <bool> testing;
     callback test-settings();               // src/lib.rs: tries what is typed in
-    in property <string> signs: "°…–—";      // only letters that stand in these files are built in; src/lib.rs uses these too
+    in property <string> signs: "°…–—ĄČĘĖĮŠŲŪŽąčęėįšųūžÄÖÜßäöüÅÆØåæøÀÂÇÈÉÊËÎÏÔÙÛàâçèéêëîïôùûÁÍÑÓÚáíñóúŁŃŚŹŻĆłńśźżćĀĒĢĪĶĻŅāēģīķļņÕõŘĎŤŇĚŮřďťňěů"; // only letters that stand in these files are built in; src/lib.rs uses these too
     callback save-settings();               // src/lib.rs: persist the ha record
 }
 
