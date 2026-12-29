@@ -457,7 +457,7 @@ fn publish_tick() {
     let Some(cfg) = ha::Config::active() else { return };
     let every = if cfg.server().1 { STANDING_MS } else { DRIVING_MS };
     EVERY.store(every, Relaxed);
-    let snap = telemetry::sample();
+    let (snap, opened) = telemetry::sample_to_send();
     let place = snap.position;
     TOLD.0.borrow_mut().health.running_min = t.wrapping_sub(STARTED.load(Relaxed)) / 60_000;
     LAST.store(t.max(1), Relaxed);
@@ -496,6 +496,7 @@ fn publish_tick() {
                     HA_PUBLISH.store(if empty { 4 } else { 2 }, Relaxed); HA_WHEN.store(now().max(1), Relaxed); WAY_WORKED.store(true, Relaxed); WAY_ROUNDS.store(0, Relaxed); log(&format!("[ha] published after {} ms", now().wrapping_sub(t)));
                 }
                 Err(e) => {
+                    telemetry::not_told(opened);
                     if same_server(&asked) { late::keep(&failed) }
                     HA_WHY.store(why(&e), Relaxed);
                     HA_PUBLISH.store(3, Relaxed); log(&format!("[ha] publish failed: {e:?} after {} ms", now().wrapping_sub(t)));
@@ -514,7 +515,7 @@ fn publish_tick() {
             }
         }
     });
-    if started.is_none() { BUSY.store(false, Relaxed); HA_PUBLISH.store(3, Relaxed); }
+    if started.is_none() { telemetry::not_told(opened); BUSY.store(false, Relaxed); HA_PUBLISH.store(3, Relaxed); }
 }
 
 static STARTED: AtomicU32 = AtomicU32::new(0);

@@ -10,25 +10,34 @@ const NONE: &str = "—";
 
 fn line(name: &str, value: Option<String>) -> Line { (name.into(), value.unwrap_or_else(|| NONE.into())) }
 fn shut(open: bool) -> String { if open { "Open" } else { "Shut" }.into() }
+/// All shut, or which of the four are open. In the order of `telemetry::SEATS`, but short: three of them have to fit on the line.
+fn which(some: &[Option<bool>]) -> Option<String> {
+    telemetry::any_open(some)?;
+    let open: Vec<&str> = some.iter().zip(["driver", "passenger", "behind driver", "behind passenger"]).filter(|(open, _)| **open == Some(true)).map(|(_, name)| name).collect();
+    Some(match open.len() { 0 => "All shut".into(), 4 => "All open".into(), _ => format!("Open: {}", open.join(", ")) })
+}
 /// "2026-12-28 06:40 UTC"
 fn time(utc: u32) -> Option<String> { (utc != 0).then(|| format!("{} UTC", iso(utc)[..16].replace('T', " "))) }
 
 /// What is known, each with its unit. A value that the car does not give now has a dash, so the list keeps its order.
 pub fn known(t: &Telemetry, trip: &Report) -> Vec<Line> {
     let began = trip.moved != 0;
+    let set = |s| match s { settings::Set::Low => "LO".into(), settings::Set::High => "HI".into(), settings::Set::Degrees(d) => format!("{d:.1} °C") };
     let mut all = vec![
         line("Speed", t.speed_kmh.map(|v| format!("{v:.0} km/h"))),
         line("Range", t.range_km.map(|v| format!("{v} km"))),
         line("Trip, or the last one", began.then(|| format!("{:.1} km", trip.metres / 1000.0))),
         line("Driving time", began.then(|| format!("{:.0} min", trip.seconds / 60.0))),
         line("Last parked", time(trip.parked)),
-        line("Driver's door", t.door.map(shut)),
-        line("Other doors (test)", telemetry::any_open(&t.open[1..telemetry::BOOT]).map(shut)),
-        line("Boot (test)", t.open[telemetry::BOOT].map(shut)),
-        line("Windows (test)", telemetry::any_open(&t.open[telemetry::WINDOWS]).map(shut)),
-        line("Roof (test)", t.open[telemetry::ROOF].map(shut)),
-        line("Average speed, this trip (test)", t.averages[0].map(|v| format!("{v} km/h"))),
-        line("Average speed, long time (test)", t.averages[1].map(|v| format!("{v} km/h"))),
+        line("Doors", which(&t.open[..telemetry::BOOT])),
+        line("Boot", t.open[telemetry::BOOT].map(shut)),
+        line("Windows", which(&t.open[telemetry::WINDOWS])),
+        line("Roof", t.open[telemetry::ROOF].map(shut)),
+        line("Ignition (test)", t.ignition.map(|on| if on { "On" } else { "Off" }.into())),
+        line("Set temperature, driver", t.settings.as_ref().and_then(settings::driver_set).map(set)),
+        line("Air from the vents (test)", t.vent_air.map(|v| format!("{v:.1} °C"))),
+        line("Average speed, this trip", t.averages[0].map(|v| format!("{v} km/h"))),
+        line("Average speed, long time", t.averages[1].map(|v| format!("{v} km/h"))),
         line("Day or night", t.day.map(|day| if day { "Day" } else { "Night" }.into())),
     ];
     let v = t.settings.as_ref();
@@ -58,7 +67,7 @@ pub fn raw(t: &Telemetry) -> Vec<Line> {
     }
     if let Some(extra) = &t.raw_extra {
         for (i, b) in extra.iter().enumerate() {
-            const NAMES: [&str; 14] = [" driver's door", " door 2", " door 3", " door 4", " boot", " window 1", " window 2", " window 3", " window 4", " roof", " climate", " climate", " air", ""];
+            const NAMES: [&str; 14] = [" door, driver", " door, front passenger", " door, behind the driver", " door, behind the passenger", " boot", " window, driver", " window, front passenger", " window, behind the driver", " window, behind the passenger", " roof", " vent air", " vent air", " air", ""];
             all.push(line(&format!("Extra {i}{}", NAMES[i]), Some(b.to_string())));
         }
     }

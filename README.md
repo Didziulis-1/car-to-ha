@@ -118,13 +118,16 @@ Over the internet the connection is `https`, and the server's certificate is che
 - Publishes to Home Assistant with a long-lived access token: GPS as a `device_tracker` (so it shows on
   the map), and speed and heading, worked out from the position, as sensors — `device_tracker.volvo_gps`,
   `sensor.volvo_speed`, `sensor.volvo_heading` (the `volvo` prefix is configurable). The gear is not sent yet.
-- Also sends the range (`sensor.volvo_range`, a test until it has been compared with the driver display), the driver's door
+- Also sends the range (`sensor.volvo_range`), the driver's door
   (`binary_sensor.volvo_driver_door`), the trip (`sensor.volvo_trip_distance`, `sensor.volvo_trip_time`), when the car last came to
   stand (`sensor.volvo_last_parked`), and how the app itself is doing (`sensor.volvo_app`: on the screen or hidden, its version, how
   many sends failed in each, the longest gap, the minutes since it was started). These go out when they change.
-- Also sends, as a test, what is open: the other doors (`binary_sensor.volvo_other_doors`), the boot (`binary_sensor.volvo_boot`), the windows
-  (`binary_sensor.volvo_windows`) and the roof (`binary_sensor.volvo_roof`). A change is sent at once. Which door or window is number 2, 3 or 4 is not known yet. And two average
-  speeds of the car's own: of this trip (`sensor.volvo_average_speed`) and over a long time (`sensor.volvo_average_speed_long`).
+- Also sends what is open: the other doors (`binary_sensor.volvo_other_doors`), the boot (`binary_sensor.volvo_boot`), the windows
+  (`binary_sensor.volvo_windows`) and the roof (`binary_sensor.volvo_roof`). A change is sent at once, also when it was shut again before the sending. The attribute
+  `which` has the names of those that are open; number 1 is the driver's, 2 the front passenger's, 3 behind the driver, 4 behind the passenger. And two average
+  speeds of the car's own: of this trip, TA (`sensor.volvo_average_speed`), and over a long time, TM (`sensor.volvo_average_speed_long`).
+- Also sends the temperature that is set on the driver's side (`sensor.volvo_driver_temperature`, or `LO` and `HI`), and as a test whether the ignition is on
+  (`binary_sensor.volvo_ignition`) and how warm the air from the vents is (`sensor.volvo_vent_air`). They can be read only: the app changes nothing in the car.
 - Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`; which wheel is which is not known yet) and the fuel use of about the last
   kilometre (`sensor.volvo_fuel_last_km`, a test), if the unit gives them.
 - Where the car was while it was offline is sent once there is a connection again, up to an hour of driving: `sensor.volvo_gps_late`, whose state is the time

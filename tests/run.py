@@ -136,8 +136,14 @@ SCENES = {
     'openings': (f'{HERE} --opens 3=13,4=15,8=17,9=19 --state 0.3,4 {OPEN_CAR} --shot 22,a.png --exit-after 25',
                  ['binary_sensor.volvo_other_doors HTTP', '"state":"off","attributes":{"door_2":"shut","door_3":"shut","door_4":"shut"', '"state":"on","attributes":{"door_2":"shut","door_3":"shut","door_4":"open"',
                   'binary_sensor.volvo_boot HTTP', '"state":"on","attributes":{"device_class":"door","icon":"mdi:car-back"', 'binary_sensor.volvo_windows HTTP', '"state":"off","attributes":{"window_1":"shut"',
-                  '"state":"on","attributes":{"window_1":"shut","window_2":"shut","window_3":"shut","window_4":"open"', 'binary_sensor.volvo_roof HTTP', '"state":"on","attributes":{"device_class":"window","friendly_name":"Roof',
+                  '"state":"on","attributes":{"window_1":"shut","window_2":"shut","window_3":"shut","window_4":"open"', 'binary_sensor.volvo_roof HTTP', '"state":"on","attributes":{"device_class":"window","friendly_name":"Roof"', '"which":"Rear, passenger\'s side"', '"which":""', 'binary_sensor.volvo_ignition HTTP', 'sensor.volvo_vent_air HTTP', '"state":22.5,',
                   'sensor.volvo_average_speed HTTP', '"state":7,', 'sensor.volvo_average_speed_long HTTP', '"state":33,'], {'ha.a': HA_ON}, ['"state":263']),
+    # open for a moment only, between two sendings: told all the same, and then shut; also when the sending it was in fails
+    'opened-shortly': (f'{HERE} --opens 2=13 --shuts 2=13.4 --state 0.3,4 --exit-after 24', ['"state":"on","attributes":{"door_2":"shut","door_3":"open"'], {'ha.a': HA_ON}),
+    'opened-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --opens 2=9 --shuts 2=9.4 --state 0.3,4 --exit-after 36', ['"state":"on","attributes":{"door_2":"shut","door_3":"open"'], OUT_ON),
+    'ignition': (f'{HERE} --ignition-off 13 --state 0.3,4 {OPEN_CAR} --shot 17,a.png --exit-after 19', ['"state":"on","attributes":{"icon":"mdi:key-variant"', '"state":"off","attributes":{"icon":"mdi:key-variant"'], {'ha.a': HA_ON}),
+    'set-temperature': (f'{HERE} --settings --fuel 97,212,0,104 --set-temperature 8 --opens 1=13,2=13,3=13,4=13,6=13,7=13,8=13,9=13 --state 0.3,4 {OPEN_CAR} --shot 34,a.png --exit-after 36', ['sensor.volvo_driver_temperature HTTP', '"state":19.0,'], {'ha.a': HA_ON}),
+    'set-low': (f'{HERE} --settings --fuel 97,212,0,104 --set-temperature 3 --state 0.3,4 --exit-after 36', ['"state":"LO","attributes":{"icon"'], {'ha.a': HA_ON}),
     'hidden': (f'{HERE} --state 0.3,4 --state 13,3 --state 13.6,2 --exit-after 24', ['"state":"on screen"', '"state":"hidden"'], {'ha.a': HA_ON}),
     # the server's name cannot be looked up: the address from before is used, also one from the run before, but only with a certificate
     'name-lost': (f'{HERE} --tls good.pem --no-names 5 --state 0.3,4 --exit-after 36', ['sim: no such name', '[ha] published'], OUT_ON, ['publish failed']),
@@ -309,10 +315,15 @@ def scene(name):
     text = ''.join(j['attributes']['text'] for j in told)
     bad += [f'{t} is in the log that was sent' for t in ('51.477', '185320440', 'TESTTOKEN', 'NEWTOKEN', '192.168.1.50', '10.9.8.7', 'ha.example') if t in text]
     bad += ['a part of the log is too long'] * any(len(json.dumps(j['attributes'])) > 16000 or len(j['state']) > 255 for j in told)
+    if name.startswith('opened-'):
+        doors = re.findall(r'volvo_other_doors HTTP.*?"state":"(\w+)"', log)
+        if doors[-2:] != ['on', 'off']: bad.append(f'doors told: {doors}')
     if name in ('log', 'log-offline'):
         runs = [LONG_LOG[LONG_LOG.index(b'06:00:00 [x] line 5\r'):]] * (name == 'log') + [(data / 'run-3.log').read_bytes()]
-        left_out = r'^(\d\d:\d\d:\d\d )?(\[car\] (fix=|changed|has )|\[ha\] (sending|published)|\[qt|\[more\] GetDriverDistraction@|\[tele\] .* gear=|\[ui\] .* frames in |$)'
+        left_out = r'^(\d\d:\d\d:\d\d )?(\[car\] (fix=|a little:|has )|\[ha\] (sending|published)|\[qt|\[more\] GetDriverDistraction@|\[tele\] .* gear=|\[ui\] .* frames in |$)'
         lines = [ln for r in runs for ln in re.sub(r'[^\x20-\x7e\n]', '?', r.decode('latin-1').replace('\r', '')).split('\n') if not re.search(left_out, ln)]
+        lines = [re.sub(r'(\[car\] changed.*?) fix=.*', r'\1', ln) for ln in lines]
+        if ' fix=' in text or 'kmh=' in text or '[car] changed car=' not in text: bad.append('the car lines in the log that was sent are not as they should be')
         got = [ln for ln in text.split('\n') if ln and '[ha] published' not in ln]
         if got != lines[:len(got)] or len(lines) - len(got) > 6 or len(got) < (900 if name == 'log' else 20):
             at = next((i for i, (a, b) in enumerate(zip(got, lines)) if a != b), -1)
@@ -429,7 +440,7 @@ def pictures():
     if b.getpixel((400, 64)) != a.getpixel((400, 64)) or c.getpixel((400, 64)) == a.getpixel((400, 64)):
         bad.append('the page does not scroll')
     # no text may widen the page: the cards end inside it, with a margin before the scroll bar, and there is no bar below
-    for name in ('car', 'held-back', 'no-library', 'refused', 'settings', 'stick', 'stick-no-token', 'https', 'drive', 'trip', 'trip-kept', 'tyres', 'log-off', 'log-on-again'):
+    for name in ('car', 'held-back', 'no-library', 'refused', 'settings', 'stick', 'stick-no-token', 'https', 'drive', 'trip', 'trip-kept', 'tyres', 'ignition', 'set-temperature', 'log-off', 'log-on-again'):
         p = pic(f'{name}/a.png')
         page, card = p.getpixel((20, 660)), p.getpixel((500, 118))
         if page == card or p.getpixel((730, 660)) != page or any(p.getpixel((500, y)) != page for y in range(896, 911)):

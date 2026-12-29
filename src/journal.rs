@@ -41,7 +41,7 @@ fn begin() -> At {
 fn boring(line: &str) -> bool {
     let b = line.as_bytes();
     let s = if b.len() > 9 && b[2] == b':' && b[5] == b':' { line.get(9..).unwrap_or(line) } else { line };
-    ["[car] fix=", "[car] changed", "[car] has ", "[ha] sending", "[qt", "[more] GetDriverDistraction@"].iter().any(|x| s.starts_with(x))
+    ["[car] fix=", "[car] a little:", "[car] has ", "[ha] sending", "[qt", "[more] GetDriverDistraction@"].iter().any(|x| s.starts_with(x))
         || s.starts_with("[tele] ") && s.contains(" gear=")
         || s.starts_with("[ui] ") && s.contains(" frames in ")
         || s.strip_prefix("[ha] published after ").and_then(|s| s.split(' ').next()?.parse().ok()).is_some_and(|ms: u32| ms < 3000)
@@ -80,7 +80,8 @@ pub fn next(cfg: &Config) -> (Vec<Item>, At) {
         for raw in buf[..whole].split_inclusive(|b| *b == b'\n') {
             p.at += raw.len() as u32;
             let line = String::from_utf8_lossy(raw);
-            let line = line.trim_end();
+            let mut line = line.trim_end();
+            if line.contains("[car] changed") { line = line.split(" fix=").next().unwrap_or(line) } // nothing of the way in here
             if boring(line) { continue }
             if !text.is_empty() && text.len() + line.len() > MOST { parts.push(item(cfg, &text, &last)); text.clear() }
             escape(&mut text, line);

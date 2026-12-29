@@ -34,6 +34,14 @@ pub fn values() -> Option<Values> { STATE.0.get().values }
 pub fn tyres(v: &Values) -> [Option<f64>; 4] {
     core::array::from_fn(|i| (40..=200).contains(&v[7 + i]).then(|| v[7 + i] as f64 * 0.025))
 }
+/// What the driver's side of the climate is set to: 8 was 19 degrees, 12 was 21 and 3 was LO, so 4 to 24 are 17 to 27. 25 for HI
+/// follows from that and was not seen. Only for a car that shows Celsius.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Set { Low, Degrees(f64), High }
+pub fn driver_set(v: &Values) -> Option<Set> {
+    if v[5] != 0 { return None }
+    match v[6] { 3 => Some(Set::Low), n @ 4..=24 => Some(Set::Degrees(15.0 + n as f64 / 2.0)), 25 => Some(Set::High), _ => None }
+}
 /// Litres per 100 km. It is a new number about once a kilometre, and 0 after the start until there is one.
 pub fn last_km(v: &Values) -> Option<f64> { (v[2] == 0 && (1..=2000).contains(&v[1])).then(|| v[1] as f64 / 10.0) }
 

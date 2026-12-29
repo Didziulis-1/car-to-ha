@@ -9,8 +9,8 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use crate::http;
-use crate::settings;
-use crate::telemetry::{any_open, hex, Telemetry, BOOT, ROOF, WINDOWS};
+use crate::settings::{self, Set};
+use crate::telemetry::{any_open, hex, Telemetry, BOOT, ROOF, SEATS, WINDOWS};
 use crate::trip::{iso, Report};
 use crate::unit;
 
@@ -141,30 +141,39 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
         entity: format!("{kind}.{}_{name}", cfg.prefix), json: format!("{{\"state\":{state},\"attributes\":{{{attributes}}}}}"),
     });
     if let Some(km) = t.range_km {
-        add("sensor", "range", format!("{km}"), "\"unit_of_measurement\":\"km\",\"device_class\":\"distance\",\"icon\":\"mdi:gas-station\",\"friendly_name\":\"Range (test)\"".into());
+        add("sensor", "range", format!("{km}"), "\"unit_of_measurement\":\"km\",\"device_class\":\"distance\",\"icon\":\"mdi:gas-station\",\"friendly_name\":\"Range\"".into());
     }
     if let Some(open) = t.door {
         add("binary_sensor", "driver_door", format!("\"{}\"", if open { "on" } else { "off" }), "\"device_class\":\"door\",\"friendly_name\":\"Driver's door\"".into());
     }
-    // what is open; for each that there are more of than one, which. Which door or window has which number is not known
+    // what is open; for each that there are more of than one, which: by number as in 0.9.7, and in words
     let on = |open: bool| if open { "\"on\"" } else { "\"off\"" }.to_string();
     let each = |what: &str, from: usize, some: &[Option<bool>]| -> String {
-        some.iter().enumerate().filter_map(|(i, open)| Some(format!("\"{what}_{}\":\"{}\",", i + from, if (*open)? { "open" } else { "shut" }))).collect()
+        let numbers: String = some.iter().enumerate().filter_map(|(i, open)| Some(format!("\"{what}_{}\":\"{}\",", i + from, if (*open)? { "open" } else { "shut" }))).collect();
+        let names: Vec<&str> = some.iter().zip(&SEATS[from - 1..]).filter(|(open, _)| **open == Some(true)).map(|(_, name)| *name).collect();
+        format!("{numbers}\"which\":\"{}\",", names.join("; "))
     };
     if let Some(open) = any_open(&t.open[1..BOOT]) {
-        add("binary_sensor", "other_doors", on(open), each("door", 2, &t.open[1..BOOT]) + "\"device_class\":\"door\",\"friendly_name\":\"Other doors (test)\"");
+        add("binary_sensor", "other_doors", on(open), each("door", 2, &t.open[1..BOOT]) + "\"device_class\":\"door\",\"friendly_name\":\"Other doors\"");
     }
     if let Some(open) = t.open[BOOT] {
-        add("binary_sensor", "boot", on(open), "\"device_class\":\"door\",\"icon\":\"mdi:car-back\",\"friendly_name\":\"Boot (test)\"".into());
+        add("binary_sensor", "boot", on(open), "\"device_class\":\"door\",\"icon\":\"mdi:car-back\",\"friendly_name\":\"Boot\"".into());
     }
     if let Some(open) = any_open(&t.open[WINDOWS]) {
-        add("binary_sensor", "windows", on(open), each("window", 1, &t.open[WINDOWS]) + "\"device_class\":\"window\",\"friendly_name\":\"Windows (test)\"");
+        add("binary_sensor", "windows", on(open), each("window", 1, &t.open[WINDOWS]) + "\"device_class\":\"window\",\"friendly_name\":\"Windows\"");
     }
     if let Some(open) = t.open[ROOF] {
-        add("binary_sensor", "roof", on(open), "\"device_class\":\"window\",\"friendly_name\":\"Roof (test)\"".into());
+        add("binary_sensor", "roof", on(open), "\"device_class\":\"window\",\"friendly_name\":\"Roof\"".into());
+    }
+    if let Some(on_now) = t.ignition {
+        add("binary_sensor", "ignition", on(on_now), "\"icon\":\"mdi:key-variant\",\"friendly_name\":\"Ignition (test)\"".into());
+    }
+    // to half a degree: it changes all the time
+    if let Some(v) = t.vent_air {
+        add("sensor", "vent_air", format!("{:.1}", (v * 2.0 + 100.5) as u32 as f64 / 2.0 - 50.0), "\"unit_of_measurement\":\"\\u00b0C\",\"device_class\":\"temperature\",\"icon\":\"mdi:air-conditioner\",\"friendly_name\":\"Air from the vents (test)\"".into());
     }
     for (kmh, name, what) in [(t.averages[0], "average_speed", "this trip"), (t.averages[1], "average_speed_long", "long time")] {
-        if let Some(v) = kmh { add("sensor", name, format!("{v}"), format!("\"unit_of_measurement\":\"km/h\",\"icon\":\"mdi:speedometer-medium\",\"friendly_name\":\"Average speed, {what} (test)\"")) }
+        if let Some(v) = kmh { add("sensor", name, format!("{v}"), format!("\"unit_of_measurement\":\"km/h\",\"icon\":\"mdi:speedometer-medium\",\"friendly_name\":\"Average speed, {what}\"")) }
     }
     if trip.moved != 0 {
         add("sensor", "trip_distance", format!("{:.1}", trip.metres / 1000.0), "\"unit_of_measurement\":\"km\",\"device_class\":\"distance\",\"icon\":\"mdi:map-marker-distance\",\"friendly_name\":\"Trip distance\"".into());
@@ -180,6 +189,11 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
         // their number times 0.025 is what the car's own display showed, 2.6 to 2.7 bar. 255 is none. Which wheel is which is not known
         for (i, bar) in settings::tyres(v).into_iter().enumerate() {
             if let Some(bar) = bar { add("sensor", &format!("tyre_{}", i + 1), format!("{bar:.2}"), format!("\"unit_of_measurement\":\"bar\",\"device_class\":\"pressure\",\"icon\":\"mdi:car-tire-alert\",\"friendly_name\":\"Tyre {}\"", i + 1)) }
+        }
+        if let Some(set) = settings::driver_set(v) {
+            // LO and HI are no numbers, so they have no unit
+            let (state, unit) = match set { Set::Low => ("\"LO\"".into(), ""), Set::High => ("\"HI\"".into(), ""), Set::Degrees(d) => (format!("{d:.1}"), "\"unit_of_measurement\":\"\\u00b0C\",") };
+            add("sensor", "driver_temperature", state, format!("{unit}\"icon\":\"mdi:thermometer\",\"friendly_name\":\"Set temperature, driver\""));
         }
         if let Some(l) = settings::last_km(v) {
             add("sensor", "fuel_last_km", format!("{l:.1}"), "\"unit_of_measurement\":\"L/100km\",\"icon\":\"mdi:fuel\",\"friendly_name\":\"Fuel use, last kilometre (test)\"".into());

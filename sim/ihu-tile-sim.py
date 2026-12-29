@@ -318,7 +318,7 @@ class TileSim(S.Sim):
     def s_GetSpeedUnit(self, this, *_): self.aps(this); return 0xABCDEF00
     def s_GetDistanceLongUnit(self, this, *_): self.aps(this); return 0xABCDEF01
     def s_GetTempUnit(self, this, *_): self.aps(this); return 0xABCDEF00
-    def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCDFFFB               # a short, -5
+    def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCD0000 | self.o.set_temperature & 0xFFFF    # a short
     def s_GetTirePressure(self, this, which, *_): self.aps(this); return 0xABCDEF00 | self.o.fuel[3] + which
     def fixes(self):
         """a position every second, from a car that stands or goes straight on"""
@@ -331,7 +331,7 @@ class TileSim(S.Sim):
         lat, lon = lat + m * math.cos(math.radians(deg)) / 111195, lon + m * math.sin(math.radians(deg)) / 111195 / math.cos(math.radians(lat))
         u = lambda deg: round(deg * 3_600_000) & 0xFFFFFFFF
         self.todo.append((self.r32(self.r32(self._vcb) + 4), self._vcb, u(lon), u(lat), 0x100D09))        # the rest as it came in the car, but for the time
-    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, *((1 if i < 5 else 3) if self.now() >= self.o.opens.get(i, 1e9) else (2 if i < 5 else 1) for i in range(1, 10)), 0xE1, 0, 2, 0]) if self.now() >= 1 else bytes(14)); return out
+    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, *((1 if i < 5 else 3) if self.o.opens.get(i, 1e9) <= self.now() < self.o.shuts.get(i, 1e9) else (2 if i < 5 else 1) for i in range(1, 10)), *((0xE1, 0, 2, 0) if self.now() < self.o.ignition_off else bytes(4))]) if self.now() >= 1 else bytes(14)); return out
     def v_GetInstance_QVICIFLocation(self, *_): return self.__dict__.setdefault('_vloc', self.alloc(16))
     def v_Initialize_QVICIFLocation(self, *_): return 0
     def v_SetOnEventCallback_QVICIFLocation(self, this, cb, *_): self._vcb = cb; return 0xABCD01      # a bool: the rest is rubbish
@@ -724,6 +724,9 @@ def main():
     ap.add_argument('--real-net', metavar='NAME', help='https goes to this server over the real network, and nowhere else')
     ap.add_argument('--not-admin', action='store_true')
     ap.add_argument('--other-server', action='store_true')
+    ap.add_argument('--shuts', type=lambda s: {int(i): float(t) for i, t in (x.split('=') for x in s.split(','))}, default={}, metavar='I=T,...', help='when it is shut again')
+    ap.add_argument('--ignition-off', type=float, default=1e9, metavar='T')
+    ap.add_argument('--set-temperature', type=int, default=-5, metavar='N', help="the driver's, as the library gives it")
     ap.add_argument('--settings', action='store_true', help='the unit has AppSettingLib.dll')
     ap.add_argument('--rom', metavar='FILE', help='the list of names that AppSettingLib.dll has in the memory')
     ap.add_argument('--rom-crash', action='store_true', help='looking there ends the program')

@@ -143,6 +143,19 @@ a destination for the car's navigation (it would be the first thing that this ap
   flag. The oil level, the door lock and the odometer do reach it, as messages to other programs.
 * It also does what 0.9.6 does, once more: list the names in `AppSettingLib.dll`.
 
+## New in 0.9.8
+
+* Each door, each window, the boot and the roof was opened by itself in a car on 29 December 2026. Of the 14 bytes, 0 to 3 are the doors: the driver's, the front passenger's, behind the
+  driver, behind the passenger. 4 is the boot, 5 to 8 are the windows in the same order, and 9 is the roof, 31 while it moves. The roof's curtain is not among them.
+* What is opened and shut again between two sendings was lost before. Now it is told as open, and as shut with the next sending.
+* The set temperature on the driver's side: 8 was 19 degrees, 12 was 21, and 3 was LO, so it is 15 and half the number. 25 for HI follows from that and was not seen. The passenger's side is not there.
+* The ignition: the last four of the 14 bytes were all zero for the three minutes it was off, and at no other time. The app went on sending meanwhile. Seen once, so it is a test.
+* Bytes 10 and 11 are tenths of a degree, 43 to 46 with the passenger's side at HI and 21 later: most likely the air from the vents. It is not the temperature outside. A test.
+* Of the two average speeds, the one with 256 added is that of TA on the driver display, and the plain one that of TM. The range is that of the driver display.
+* The lines `[car] changed` now go to `sensor.volvo_log` too, without the part about the position. If only the average speed or the air from the vents has changed, the line begins
+  with `[car] a little:` and is on the stick only.
+* Tried without any change in these bytes: the seat belt, the heating of the seats, the gear, the handbrake and the drive mode. Locking the car is still to be tried with the lines above.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its
