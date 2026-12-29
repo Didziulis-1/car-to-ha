@@ -250,6 +250,7 @@ uint32_t ihu_x_victoria_number(void *object, void *function) { return ((uint32_t
 static void (*g_set_make)(void *), (*g_set_unmake)(void *);
 static int (*g_set_get[7])(void *);
 static int (*g_set_tyre)(void *, int);
+static void *volatile g_set_code;                       /* a function of it, once it is loaded */
 
 int ihu_x_settings_open(void)
 {
@@ -265,7 +266,33 @@ int ihu_x_settings_open(void)
     g_set_unmake = (void (*)(void *))proc(dll, "??1APS_UserDataSetting@@UAA@XZ");
     for (int i = 0; i < 7; i++) g_set_get[i] = (int (*)(void *))proc(dll, names[i]);
     g_set_tyre = (int (*)(void *, int))proc(dll, "?GetTirePressure@APS_UserDataSetting@@QAAEE@Z");
+    g_set_code = (void *)g_set_make;
     return g_set_make && g_set_unmake;
+}
+
+/* The library is part of the unit's ROM: it cannot be opened as a file, and its headers need not be in the memory. So src/find.rs
+ * looks for the names around its code. Both ways of reading say no, instead of failing, where there is nothing. Only this
+ * program's own memory, and nothing is written or called. */
+int ihu_x_settings_page(int32_t page, uint8_t *bytes)
+{
+    static BOOL (*read)(HANDLE, const void *, void *, DWORD, DWORD *);
+    static BOOL (*bad)(const void *, uint32_t);
+    static bool looked;
+    if (!g_set_code) return -1;
+    if (!looked) {
+        HANDLE core = LoadLibraryW(L"coredll.dll");
+        read = core ? (BOOL (*)(HANDLE, const void *, void *, DWORD, DWORD *))GetProcAddressW(core, L"ReadProcessMemory") : 0;
+        bad = core ? (BOOL (*)(const void *, uint32_t))GetProcAddressW(core, L"IsBadReadPtr") : 0;
+        looked = true;
+    }
+    int64_t at = (int64_t)((uint32_t)g_set_code & ~4095u) + (int64_t)page * 4096;
+    if (at < 0x10000 || at >= 0x80000000ll) return 0;       /* the program's half */
+    const void *from = (const void *)(uint32_t)at;
+    DWORD got = 0;
+    if (read && read((HANDLE)66 /* GetCurrentProcess() on CE */, from, bytes, 4096, &got) && got == 4096) return 1;
+    if (!bad || bad(from, 4096)) return 0;
+    memcpy(bytes, from, 4096);
+    return 2;
 }
 
 void ihu_x_settings_read(int32_t *out)

@@ -89,6 +89,10 @@ MANY = ['GetA', 'GetB'] + [f'GetC{n:04}' for n in range(1598)]
 # a program with names in both kinds of letters, at even and odd places, one across the border of two blocks, and what is none
 HUB = b'MZ\0' + b'.?AVVFSpeedHandler@@\0' + 'VFFuelHandler'.encode('utf-16-le') + b'\0\0' + b'VFHandler\0Notifying\0VFOther\0' + 'NotifyLowFuel'.encode('utf-16-le') + b'\0\0'
 HUB = HUB.ljust(32768 - 5, b'\1') + b'VFDoorHandler\0' + b'\2' * 50000
+# as the unit's linker leaves it: the library's own name, then all others, in order
+APS_NAMES = sorted(['??0APS_UserDataSetting@@QAA@XZ', '?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ', '?GetFuelLevel@APS_Car@@QAAHXZ'] + [f'?Get{n:03}@APS_Car@@QAAHXZ' for n in range(300)])
+ROM = b'\0'.join(n.encode() for n in ['AppSettingLib.dll'] + APS_NAMES) + b'\0'
+ROM_FILE = out.resolve() / 'rom.bin'
 MORE = {'ha.a': HA_ON, 'Windows/QtVictoriaIF.dll': library(NAMES)}
 
 # name -> (simulator arguments, texts that must be in its output, {file: bytes} to pre-seed, texts that must not be there)
@@ -181,6 +185,12 @@ SCENES = {
     # once for each version
     'find-again': (f'{HERE} --state 0.3,4 --exit-after 24', ['[find] was done in a run before', '[ha] published'], {**MORE, 'find-done.txt': VERSION}, ['looks for']),
     'find-new-version': (f'{HERE} --state 0.3,4 --exit-after 26', ['[find] looks for', '[find] done'], {**MORE, 'find-done.txt': b'0.9.3-beta'}, ['was done']),
+    # the library that is in the ROM: its names out of the app's own memory, in each of the two ways of reading
+    'find-loaded': (f'{HERE} --settings --rom {ROM_FILE} --state 0.3,4 --exit-after 40', ['as the app has it loaded: 304 names; pages read ', ' and 0, not there', '[find] AppSettingLib.dll ??0APS_UserDataSetting', '?GetFuelLevel@APS_Car@@QAAHXZ', '[find] done', '[set] goes well', '[ha] published'], MORE, ['?Import@@', 'left out']),
+    'find-loaded-other-way': (f'{HERE} --settings --rom {ROM_FILE} --no-export ReadProcessMemory --state 0.3,4 --exit-after 40', ['as the app has it loaded: 304 names; pages read 0 and ', '?GetFuelLevel@APS_Car@@QAAHXZ', '[find] done'], MORE),
+    'find-loaded-nothing': (f'{HERE} --settings --state 0.3,4 --exit-after 32', ['as the app has it loaded: 0 names; pages read 0 and 0, not there 1024', '[find] done', '[ha] published'], MORE),
+    'find-loaded-ends-it': (f'{HERE} --settings --rom {ROM_FILE} --rom-crash --state 0.3,4 --exit-after 32', ["looks for the unit's files"], {**MORE, 'find-tries.txt': VERSION + b' 1'}, ['[find] done', 'left out']),
+    'find-loaded-left-out': (f'{HERE} --settings --rom {ROM_FILE} --rom-crash --state 0.3,4 --exit-after 32', ['the loaded library is left out', '[find] done', '[ha] published'], {**MORE, 'find-tries.txt': VERSION + b' 2'}, ['as the app has it']),
     'more-ends-it': (f'{HERE} --more-crash --state 0.3,4 --exit-after 16', ['asks GetIgnition@QVICIFCarStat'], {**MORE, 'more-tries.txt': VERSION + b' 1'}, ['goes well']),
     'more-left-out': (f'{HERE} --more-crash --state 0.3,4 --exit-after 14', ['left out', '[ha] published'], {**MORE, 'more-tries.txt': VERSION + b' 2'}, ['[more] asks']),
     'more-damaged': (f'{HERE} --state 0.3,4 --exit-after 14', ['has no list of names', '[ha] published'], {**MORE, 'Windows/QtVictoriaIF.dll': MORE['Windows/QtVictoriaIF.dll'][:0x420]}, ['asks']),
@@ -267,7 +277,7 @@ def scene(name):
                        capture_output=True, text=True, timeout=90)
     log = p.stdout + p.stderr
     (d / 'log.txt').write_text(log)
-    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'more-ends-it', 'fuel-ends-it') else 0))
+    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'more-ends-it', 'fuel-ends-it', 'find-loaded-ends-it') else 0))
     bad += [f'no {t!r} in the log' for t in want if t not in log] + [f'{t!r} is in the log' for t in never if t in log]
     if name in SETTINGS:
         kept = max((f.read_bytes() for f in data.glob('ha.?')), key=lambda b: struct.unpack('<I', b[4:8]), default=b'')[16:]
@@ -347,6 +357,10 @@ def scene(name):
             bad.append('the names of the files are not on the stick')
         if (data / 'find-done.txt').read_bytes() != VERSION:
             bad.append('it is not kept that it was done')
+    if name == 'find-loaded' and not set(APS_NAMES) <= set((d / 'root/UH1/CarToHa-files.txt').read_text().split()):
+        bad.append('the names out of the memory are not on the stick')
+    if name in ('find-loaded-ends-it', 'find-loaded-left-out') and (data / 'find-tries.txt').read_bytes() != VERSION + b' 2':
+        bad.append('the tries are not counted')
     if name == 'refused' and log.count(': way ') != 9:
         bad.append(f"asked {log.count(': way ')} times, not three rounds of three")
     if name == 'drive':
@@ -421,6 +435,7 @@ def pictures():
 only = sys.argv[3:]
 for old in [out / n for n in only] or [out]: shutil.rmtree(old, ignore_errors=True)
 if not only: certificates()
+ROM_FILE.write_bytes(ROM)
 with ThreadPoolExecutor(8) as pool:
     # the longest first, so that none is left over to run alone at the end
     order = sorted(only or SCENES, key=lambda n: -float(re.search(r'--exit-after ([\d.]+)', SCENES[n][0])[1]))

@@ -122,6 +122,14 @@ a destination for the car's navigation (it would be the first thing that this ap
 * It looks in the usual folders first, then by name in the others, but not on a USB stick. The files are only read: none is loaded, nothing of them is called.
 * Of `\SD1\VFUNC_INFO` only the size is noted, as it may hold something of the driver's.
 
+## New in 0.9.6
+
+* In a car, 0.9.5 found 189 names in `VehicleFunction.exe`, among them handlers for the fuel level, the oil level and the door lock, and none for the engine speed, the
+  coolant or the gear. `AppSettingLib.dll`, `IPILib.dll` and `PhysicalMemory.dll` are part of the ROM there and cannot be opened as files.
+* The app has `AppSettingLib.dll` loaded anyway, for the fuel used and the tyres. 0.9.6 looks for the names of its functions in the app's own memory, up to 2 MB to each side
+  of its code (`[find] AppSettingLib.dll as the app has it loaded: ...`). It reads only, no other program's memory, and calls none of what it finds.
+* Should that end the app, it is left out after the second time (`find-tries.txt`).
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its

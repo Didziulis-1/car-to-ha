@@ -57,6 +57,9 @@ uint32_t ihu_x_victoria_number(void *object, void *function);
  * those this unit does not have. The GUI thread only. */
 enum { SETTINGS_LEN = 11, SETTINGS_NONE = -2147483647 - 1 };
 int ihu_x_settings_open(void);
+/* One page (4096 bytes) of the program's own memory, counted from where that library's code is. 1 or 2: read, in one of two
+ * ways; 0: there is nothing to read; -1: the library is not loaded. From any thread. */
+int ihu_x_settings_page(int32_t page, uint8_t *bytes);
 void ihu_x_settings_read(int32_t *out);
 
 /* Latest GNSS fix delivered to the callback (QVICIFLocation vtable slot 1): VICTORIA_GNSS_LEN raw bytes,

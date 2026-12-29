@@ -92,6 +92,8 @@ class TileSim(S.Sim):
         u.mem_map_ptr(S.NULL_TOP, S.MEM - S.NULL_TOP, S.UC_PROT_ALL, self.host + S.NULL_TOP)
         u.mem_map(S.STUBS, 0x10000, S.UC_PROT_READ | S.UC_PROT_EXEC)
         u.mem_write(S.STUBS, struct.pack('<I', 0xE12FFF1C) * len(self.stubs))
+        for page, b in self.rom().items():
+            if page != S.STUBS: u.mem_map(page, 4096, S.UC_PROT_READ); u.mem_write(page, b)
         self.cpus.append(u)
         u.reg_write(A.UC_ARM_REG_C1_C0_2, u.reg_read(A.UC_ARM_REG_C1_C0_2) | 0xF << 20)
         u.reg_write(A.UC_ARM_REG_FPEXC, 1 << 30)
@@ -140,7 +142,7 @@ class TileSim(S.Sim):
         if dll in QT or dll == IVI:
             short = name.split('@@')[0].lstrip('?') if not name.startswith('??') else name[2:].split('@@')[0]
             return getattr(self, 'q_' + short.replace('@', '_'), None)
-        return super().find(dll, name)
+        return super().find(dll, name) if name not in self.o.no_export else None
 
     # ---- WS2.dll on this PC's own network, with --real-net: https to that one name only. What is sent is never printed. ----
     def net_socket(self, *_):
@@ -383,6 +385,27 @@ class TileSim(S.Sim):
         s = '\\Windows\\QtVictoriaIF.dll' if self.mods.get(mod) == VIC else self.package + 'app\\' + Path(self.o.exe).name
         self.wr(out, (s + '\0').encode('utf-16-le'))
         return len(s)
+
+    # ---- the memory around the code of AppSettingLib.dll (its functions are stubs), with --rom FILE: no headers, holes, and the
+    # list of names some way behind the code, over the border of two pages. FILE: the list as it stands in the memory.
+    def rom(self):
+        if not hasattr(self, '_rom'):
+            self._rom = {}
+            if self.o.rom:
+                name = b'?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ\0'
+                shorter = b'\7\0' + name + b'\0\2\0?Import@@YAXXZ\0'                    # another library's, that uses a function of it
+                at, b = S.STUBS + 0x20000, Path(self.o.rom).read_bytes()
+                data = (b'\xE5' * 3000 + b'\x41\0\x05\1' + b + b'\xFE').ljust(-(-(3005 + len(b)) // 4096) * 4096, b'\0')
+                pages = {S.STUBS: b'\xE1' * 4096, S.STUBS - 0x8000: (b'\xE1' * 100 + shorter).ljust(4096, b'\0'), S.STUBS + 0x1F0000: shorter.ljust(4096, b'\0')}
+                self._rom = pages | {at + i: data[i:i + 4096] for i in range(0, len(data), 4096)}
+        return self._rom
+    def ReadProcessMemory(self, process, at, to, n, got, *_):
+        if process != 66 or at % 4096 or n != 4096: self.problem('ReadProcessMemory: not a page of its own')
+        if self.o.rom_crash: raise S.GuestExit(5)
+        b = self.rom().get(at)
+        if not b: self.last_error = 299; return 0
+        self.wr(to, b); self.w32(got, n); return 1
+    def IsBadReadPtr(self, at, n, *_): return int(at not in self.rom() or at == S.STUBS)
 
     def LoadLibraryW(self, name, *_):
         n = self.wstr(name).lower()
@@ -701,6 +724,8 @@ def main():
     ap.add_argument('--not-admin', action='store_true')
     ap.add_argument('--other-server', action='store_true')
     ap.add_argument('--settings', action='store_true', help='the unit has AppSettingLib.dll')
+    ap.add_argument('--rom', metavar='FILE', help='the list of names that AppSettingLib.dll has in the memory')
+    ap.add_argument('--rom-crash', action='store_true', help='looking there ends the program')
     ap.add_argument('--fuel', type=lambda s: tuple(map(int, s.split(','))), default=(78, -1, 2, 10), metavar='AVERAGE,NOW,UNIT,TYRE', help='what it tells')
     ap.add_argument('--log-status', type=int, default=200, help='what the log is answered with')
     ap.add_argument('--more-crash', action='store_true')

@@ -5,13 +5,13 @@
     {
       "id": "0x000000E7",
       "name": "Car to HA",
-      "version": "0.9.5-beta",
-      "versionCode": 13,
+      "version": "0.9.6-beta",
+      "versionCode": 14,
       "summary": "Beta. Sends position, speed, trip and range to Home Assistant. Made from Sensus HA by elliotnash.",
       "author": "elliotnash",
-      "url": "https://github.com/Didziulis-1/car-to-ha/releases/download/v0.9.5-beta/0x000000E7-0.9.5-beta.zip",
-      "size": 1205313,
-      "sha256": "9cb88a28edeb422b54402f72844f89cac7995286c938d37dce2283f6e93a8448",
+      "url": "https://github.com/Didziulis-1/car-to-ha/releases/download/v0.9.6-beta/0x000000E7-0.9.6-beta.zip",
+      "size": 1206178,
+      "sha256": "c33ded94dc7e5b568a19832e0e3619c2f712eabb5637a934237ad8209c382c38",
       "ihu": [
         "3.0"
       ]
