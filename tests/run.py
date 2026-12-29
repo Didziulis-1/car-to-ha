@@ -146,6 +146,10 @@ SCENES = {
     'ignition': (f'{HERE} --ignition-off 13 --state 0.3,4 {OPEN_CAR} --shot 17,a.png --exit-after 19', ['"state":"on","attributes":{"icon":"mdi:key-variant"', '"state":"off","attributes":{"icon":"mdi:key-variant"'], {'ha.a': HA_ON}),
     # off for a moment, between two sendings: told as off, and then as on. The air is told only when the ignition has been on for a while
     'ignition-shortly': (f'{HERE} --ignition-off 13 --ignition-on 13.6 --state 0.3,4 --exit-after 40', ['volvo_vent_air'], {'ha.a': HA_ON}, ['"state":6.5,']),
+    # the climate off and on: told at once, with the fan, and its air of zero degrees is not. Then as when a door is open: the fan stays, and there are no settings
+    'climate': (f'{HERE} --tls good.pem --settings --choose 38,GetFanLevelFrontSetting,0 --climate-off 42 --choose 48,GetFanLevelFrontSetting,3 --climate-on 50 --state 0.3,4 {OPEN_CAR} --shot 46,a.png --exit-after 75',
+                ['sensor.volvo_seat_heat_driver HTTP', '"state":22.5,'], OUT_ON, ['"state":0.0,', 'PROBLEM']),
+    'climate-door': (f'{HERE} --climate-off 13 --climate-on 17 --state 0.3,4 --exit-after 40', ['"state":22.5,'], {'ha.a': HA_ON}, ['"state":0.0,', 'sensor.volvo_fan', 'volvo_seat_heat']),
     # what the driver has set: all of it, a change told at once, a unit that lacks some, and one where asking ends the app
     'choices': (f'{HERE} --tls good.pem --settings --choose 0,GetSpeedLimit,300 --choose 34,GetSeatHeatDriverSetting,3 --state 0.3,4 {OPEN_CAR} --shot 38,a.png --exit-after 45',
                 ['[choice] goes well', 'sensor.volvo_car_settings HTTP', '"fan_level":1,"air_conditioning":1', '"speed_limit":300,', '"brakes":1,"icon"', '[choice] changed: seat_heat_driver 1 -> 3', '"seat_heat_driver":3,'], OUT_ON),
@@ -331,6 +335,10 @@ def scene(name):
         told_on = re.findall(r'volvo_ignition HTTP.*?"state":"(\w+)"', log)
         if told_on != ['on', 'off', 'on']: bad.append(f'ignition told: {told_on}')
         if 0 <= log.find('volvo_vent_air') < log.find('[ha] published'): bad.append('the air was told at once')
+    if name in ('climate', 'climate-door'):
+        told = lambda what: re.findall(rf'volvo_{what} HTTP.*?"state":"?(\w+)', log)
+        if told('climate') != ['on', 'off', 'on']: bad.append(f'climate told: {told("climate")}')
+        if name == 'climate' and told('fan') != ['1', '0', '3']: bad.append(f'fan told: {told("fan")}')
     if name == 'choices-end-it' and (data / 'choice-tries.txt').read_bytes() != VERSION + b' 2': bad.append('the try is not counted')
     if name in TRIES and (data / 'car-tries.txt').read_bytes() != TRIES[name]:
         bad.append(f'tries: {(data / "car-tries.txt").read_bytes()}')

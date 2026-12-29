@@ -22,6 +22,7 @@ fn time(utc: u32) -> Option<String> { (utc != 0).then(|| format!("{} UTC", iso(u
 /// What is known, each with its unit. A value that the car does not give now has a dash, so the list keeps its order.
 pub fn known(t: &Telemetry, trip: &Report) -> Vec<Line> {
     let began = trip.moved != 0;
+    let level = |n: i32| if n == 0 { "Off".into() } else { format!("Level {n}") };
     let set = |s| match s { settings::Set::Low => "LO".into(), settings::Set::High => "HI".into(), settings::Set::Degrees(d) => format!("{d:.1} °C") };
     let mut all = vec![
         line("Speed", t.speed_kmh.map(|v| format!("{v:.0} km/h"))),
@@ -35,6 +36,9 @@ pub fn known(t: &Telemetry, trip: &Report) -> Vec<Line> {
         line("Roof", t.open[telemetry::ROOF].map(shut)),
         line("Ignition (test)", t.ignition.map(|on| if on { "On" } else { "Off" }.into())),
         line("Set temperature, driver", t.settings.as_ref().and_then(settings::driver_set).map(set)),
+        line("Climate", t.climate.map(|works| if works { "Working" } else { "Off, or a door is open" }.into())),
+        line("Fan", choices::fan(&t.choices).map(level)),
+        line("Seat heating, driver", choices::seat_heat_driver(&t.choices).map(level)),
         line("Air from the vents (test)", t.vent_air.map(|v| format!("{v:.1} °C"))),
         line("Average speed, this trip", t.averages[0].map(|v| format!("{v} km/h"))),
         line("Average speed, long time", t.averages[1].map(|v| format!("{v} km/h"))),
@@ -68,7 +72,7 @@ pub fn raw(t: &Telemetry) -> Vec<Line> {
     }
     if let Some(extra) = &t.raw_extra {
         for (i, b) in extra.iter().enumerate() {
-            const NAMES: [&str; 14] = [" door, driver", " door, front passenger", " door, behind the driver", " door, behind the passenger", " boot", " window, driver", " window, front passenger", " window, behind the driver", " window, behind the passenger", " roof", " vent air", " vent air", " air", ""];
+            const NAMES: [&str; 14] = [" door, driver", " door, front passenger", " door, behind the driver", " door, behind the passenger", " boot", " window, driver", " window, front passenger", " window, behind the driver", " window, behind the passenger", " roof", " vent air", " vent air", " ignition, climate", ""];
             all.push(line(&format!("Extra {i}{}", NAMES[i]), Some(b.to_string())));
         }
     }

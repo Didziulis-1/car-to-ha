@@ -175,6 +175,16 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     if let Some(on_now) = t.ignition {
         add("binary_sensor", "ignition", on(on_now), "\"icon\":\"mdi:key-variant\",\"friendly_name\":\"Ignition (test)\"".into());
     }
+    if let Some(works) = t.climate {
+        add("binary_sensor", "climate", on(works), "\"icon\":\"mdi:air-conditioner\",\"friendly_name\":\"Climate working\"".into());
+    }
+    // levels, 0 for off
+    if let Some(n) = choices::fan(&t.choices) {
+        add("sensor", "fan", format!("{n}"), "\"icon\":\"mdi:fan\",\"friendly_name\":\"Fan\"".into());
+    }
+    if let Some(n) = choices::seat_heat_driver(&t.choices) {
+        add("sensor", "seat_heat_driver", format!("{n}"), "\"icon\":\"mdi:car-seat-heater\",\"friendly_name\":\"Seat heating, driver\"".into());
+    }
     // to half a degree: it changes all the time
     if let Some(v) = t.vent_air {
         add("sensor", "vent_air", format!("{:.1}", (v * 2.0 + 100.5) as u32 as f64 / 2.0 - 50.0), "\"unit_of_measurement\":\"\\u00b0C\",\"device_class\":\"temperature\",\"icon\":\"mdi:air-conditioner\",\"friendly_name\":\"Air from the vents (test)\"".into());

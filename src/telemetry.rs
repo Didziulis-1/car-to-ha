@@ -83,6 +83,8 @@ pub struct Telemetry {
     pub averages: [Option<u8>; 2],
     pub day: Option<bool>,
     pub ignition: Option<bool>,
+    /// Whether the climate works. See `climate`.
+    pub climate: Option<bool>,
     /// The air that the climate blows out, in degrees. See `vent_air`.
     pub vent_air: Option<f64>,
     pub raw_car: Option<[u8; 40]>,
@@ -198,10 +200,10 @@ pub fn sample() -> Telemetry {
     }
 }
 
-struct Watch { motion: Motion, trip: Trip, open: [Option<bool>; OPENINGS], averages: [Option<u8>; 2], news: bool, opened: Opened, ignition: Option<bool>, on_since: u32, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
+struct Watch { motion: Motion, trip: Trip, open: [Option<bool>; OPENINGS], averages: [Option<u8>; 2], news: bool, opened: Opened, ignition: Option<bool>, climate: Option<bool>, air_since: u32, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
 struct Shared(RefCell<Watch>);
 unsafe impl Sync for Shared {} // the GUI thread only
-static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), open: [None; OPENINGS], averages: [None; 2], news: false, opened: [false; OPENINGS + 1], ignition: None, on_since: 0, seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
+static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), open: [None; OPENINGS], averages: [None; 2], news: false, opened: [false; OPENINGS + 1], ignition: None, climate: None, air_since: 0, seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
 /// About a megabyte of log. It is for finding out what the bytes mean, not for ever.
 const MOST_LINES: u32 = 6000;
 
@@ -237,8 +239,13 @@ pub fn watch() -> Option<String> {
     }
     if let Some(on) = ignition(&extra).filter(|_| has_extra) {
         if w.ignition.is_some_and(|before| before != on) { w.news = true; w.opened[IGNITION_OFF] |= !on }
-        if on && w.ignition != Some(true) { w.on_since = t }
         w.ignition = Some(on);
+    }
+    if has_extra {
+        let works = climate(&extra);
+        if w.climate.is_some() && works.is_some() && works != w.climate { w.news = true }
+        if works == Some(true) && w.climate != works { w.air_since = t }
+        w.climate = works;
     }
     if let Some((which, kmh)) = average(&car).filter(|_| has_car) { w.averages[which] = Some(kmh) }
     let changed = car != w.car || extra != w.extra;
@@ -291,13 +298,19 @@ const IGNITION_OFF: usize = OPENINGS;
 fn ignition(extra: &[u8; 14]) -> Option<bool> {
     extra[..OPENINGS].iter().any(|b| *b != 0).then(|| extra[12] != 0)
 }
-/// The air is not to be believed before: it was 6.5 just after the ignition had come on, and then 20 and more.
+/// Byte 12 again: 2 while the climate works, and 1 when it is off, or a door has been open for about five seconds. Tried in a car. It is
+/// not the engine. Other numbers were not seen.
+fn climate(extra: &[u8; 14]) -> Option<bool> {
+    match (ignition(extra)?, extra[12]) { (false, _) | (_, 1) => Some(false), (_, 2) => Some(true), _ => None }
+}
+/// The air is not to be believed before: it was 6.5 just after the ignition had come on, and then 20 and more. With the climate off it
+/// falls, and then is zero, also in the first moments after it has come on again.
 const AIR_AFTER_MS: u32 = 10_000;
 /// Bytes 10 and 11, in tenths of a degree. It rose to 46 with the heat at its most and fell to 21 with it at its least: so most
 /// likely the air that is blown out. Not proven, and not the air outside.
 fn vent_air(extra: &[u8; 14]) -> Option<f64> {
     let n = i16::from_le_bytes([extra[10], extra[11]]);
-    (ignition(extra) == Some(true) && (-400..=900).contains(&n)).then_some(n as f64 / 10.0)
+    (climate(extra) == Some(true) && n != 0 && (-400..=900).contains(&n)).then_some(n as f64 / 10.0)
 }
 
 /// Byte 28, the average speed, goes back and forth between two numbers. One stays the same all day (33, then 32). The other has 256
@@ -325,7 +338,7 @@ pub fn place_now() -> Option<(f64, f64)> {
 /// The trip that is under way, or the last one.
 pub fn trip() -> trip::Report { WATCH.0.borrow().trip.report }
 pub fn set_trip(r: trip::Report) { WATCH.0.borrow_mut().trip.report = r }
-/// Once after the car has come to stand, or a door, the boot, a window, the roof or the ignition has changed: worth telling before the unit goes to sleep.
+/// Once after the car has come to stand, or a door, the boot, a window, the roof, the ignition or the climate has changed: worth telling before the unit goes to sleep.
 pub fn news() -> bool { core::mem::take(&mut WATCH.0.borrow_mut().news) }
 
 /// For Home Assistant. What was opened and is shut again already is still told as open, once, and then as shut with the next sending.
@@ -348,16 +361,17 @@ pub fn not_told(opened: Opened) {
     for (now, was) in w.opened.iter_mut().zip(opened) { *now |= was }
 }
 
-fn air_known() -> bool { let w = WATCH.0.borrow(); w.ignition == Some(true) && now().wrapping_sub(w.on_since) >= AIR_AFTER_MS }
+fn air_known() -> bool { let w = WATCH.0.borrow(); w.climate == Some(true) && now().wrapping_sub(w.air_since) >= AIR_AFTER_MS }
 
 fn sample_live() -> Telemetry {
     let mut t = Telemetry::default();
     let mut car = [0u8; 40];
     if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car); t.range_km = range(&car); t.day = day(&car) }
     let mut extra = [0u8; 14];
-    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.raw_extra = Some(extra); t.ignition = ignition(&extra); t.vent_air = vent_air(&extra).filter(|_| air_known()); t.open = openings(&extra); t.door = t.open[0] }
+    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.raw_extra = Some(extra); t.ignition = ignition(&extra); t.climate = climate(&extra); t.vent_air = vent_air(&extra).filter(|_| air_known()); t.open = openings(&extra); t.door = t.open[0] }
     t.settings = crate::settings::values();
     t.choices = crate::choices::values();
+    if crate::choices::fan(&t.choices) == Some(0) { t.vent_air = None } // told some seconds before byte 12
     let mut g = [0u8; 24];
     if unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } != 0 {
         t.position = place(&g);

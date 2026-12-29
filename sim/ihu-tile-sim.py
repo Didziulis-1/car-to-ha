@@ -343,7 +343,7 @@ class TileSim(S.Sim):
         lat, lon = lat + m * math.cos(math.radians(deg)) / 111195, lon + m * math.sin(math.radians(deg)) / 111195 / math.cos(math.radians(lat))
         u = lambda deg: round(deg * 3_600_000) & 0xFFFFFFFF
         self.todo.append((self.r32(self.r32(self._vcb) + 4), self._vcb, u(lon), u(lat), 0x100D09))        # the rest as it came in the car, but for the time
-    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, *((1 if i < 5 else 3) if self.o.opens.get(i, 1e9) <= self.now() < self.o.shuts.get(i, 1e9) else (2 if i < 5 else 1) for i in range(1, 10)), *((0xE1, 0, 2, 0) if not self.o.ignition_off <= self.now() < self.o.ignition_on else (65, 0, 0, 0) if self.o.ignition_on < 1e9 else bytes(4))]) if self.now() >= 1 else bytes(14)); return out
+    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, *((1 if i < 5 else 3) if self.o.opens.get(i, 1e9) <= self.now() < self.o.shuts.get(i, 1e9) else (2 if i < 5 else 1) for i in range(1, 10)), *(((0xE1, 0, 2, 0) if not self.o.climate_off <= self.now() < self.o.climate_on + 2 else (0, 0, 1 + (self.now() >= self.o.climate_on), 0)) if not self.o.ignition_off <= self.now() < self.o.ignition_on else (65, 0, 0, 0) if self.o.ignition_on < 1e9 else bytes(4))]) if self.now() >= 1 else bytes(14)); return out
     def v_GetInstance_QVICIFLocation(self, *_): return self.__dict__.setdefault('_vloc', self.alloc(16))
     def v_Initialize_QVICIFLocation(self, *_): return 0
     def v_SetOnEventCallback_QVICIFLocation(self, this, cb, *_): self._vcb = cb; return 0xABCD01      # a bool: the rest is rubbish
@@ -739,6 +739,8 @@ def main():
     ap.add_argument('--shuts', type=lambda s: {int(i): float(t) for i, t in (x.split('=') for x in s.split(','))}, default={}, metavar='I=T,...', help='when it is shut again')
     ap.add_argument('--ignition-off', type=float, default=1e9, metavar='T')
     ap.add_argument('--ignition-on', type=float, default=1e9, metavar='T', help='when it is on again')
+    ap.add_argument('--climate-off', type=float, default=1e9, metavar='T')
+    ap.add_argument('--climate-on', type=float, default=1e9, metavar='T', help='when it is on again; its air is zero for two seconds more')
     ap.add_argument('--choose', action='append', default=[], type=lambda s: s.split(','), metavar='T,NAME,N', help='from then on the function NAME of AppSettingLib.dll gives N')
     ap.add_argument('--choice-crash', action='store_true', help='asking for such a one ends the program')
     ap.add_argument('--services', type=int, default=0, help='what an action of Home Assistant is answered with; 1: not at all')

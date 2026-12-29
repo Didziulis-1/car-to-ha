@@ -171,6 +171,17 @@ a destination for the car's navigation (it would be the first thing that this ap
 * Buttons for Home Assistant (`src/buttons.rs`), from lines in `CarToHa.txt`. Each tap is one `POST /api/services/...`, on a connection of its own, and never sent a second time, but for
   a connection that the unit's firewall has refused, when nothing went out. The log has the number of the button, not its name or its entity.
 
+## New in 0.9.10
+
+Tried with 0.9.9 in a car, parked:
+
+* The fan (0 to 5) and the driver's seat heating (0 to 3) follow the car within two seconds. They are now `sensor.volvo_fan` and `sensor.volvo_seat_heat_driver`.
+* Byte 12 of the 14 is 2 while the climate works, and 1 when it is off or a door has been open for about five seconds. It looked like the engine at first, but is not. It is now
+  `binary_sensor.volvo_climate`.
+* Bytes 10 and 11 are zero while the climate is off, and for some seconds after it has come on. 0.9.9 sent that as 0.0 degrees. Now the air is told only when the climate has worked for
+  ten seconds and the fan is not off.
+* No change in any of the 40 numbers: Start/Stop off and on, the interior light, the front passenger's seat heating. `air_conditioning` stayed 1 with the climate off, and `auto_climate` always.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its

@@ -146,7 +146,9 @@ Over the internet the connection is `https`, and the server's certificate is che
   `which` has the names of those that are open; number 1 is the driver's, 2 the front passenger's, 3 behind the driver, 4 behind the passenger. And two average
   speeds of the car's own: of this trip, TA (`sensor.volvo_average_speed`), and over a long time, TM (`sensor.volvo_average_speed_long`).
 - Also sends the temperature that is set on the driver's side (`sensor.volvo_driver_temperature`, or `LO` and `HI`), and as a test whether the ignition is on
-  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how warm the air from the vents is (`sensor.volvo_vent_air`). They can be read only: the app changes nothing in the car.
+  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how warm the air from the vents is (`sensor.volvo_vent_air`, only while the climate works). They can be read only: the app changes nothing in the car.
+- Also sends the fan (`sensor.volvo_fan`, 0 to 5) and the driver's seat heating (`sensor.volvo_seat_heat_driver`, 0 to 3), both 0 for off, and whether the climate works
+  (`binary_sensor.volvo_climate`; it is off too while a door is open for more than about five seconds). There is nothing yet that tells whether the engine runs.
 - Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`; which wheel is which is not known yet) and the fuel use of about the last
   kilometre (`sensor.volvo_fuel_last_km`, a test), if the unit gives them.
 - Where the car was while it was offline is sent once there is a connection again, up to an hour of driving: `sensor.volvo_gps_late`, whose state is the time
@@ -154,8 +156,8 @@ Over the internet the connection is `https`, and the server's certificate is che
   into a map card. These places are kept in memory only, so they are lost if the unit goes to sleep first.
 - `sensor.volvo_car_values` has the car's bytes as they are, and the unit's own fuel and tyre numbers. What most of them
   mean is not known. Open a door or refuel, and its history shows which one changed.
-- `sensor.volvo_car_settings` has 40 things that the driver has set, as plain numbers: the fan, the air's direction, the seat heating, Start/Stop, the lights and more. What the
-  numbers mean is not known yet, and they are what is stored, not measured. Change one in the car, and its history shows which number it was.
+- `sensor.volvo_car_settings` has 40 things that the driver has set, as plain numbers: the fan, the air's direction, the seat heating, Start/Stop, the lights and more. What most of
+  them mean is not known yet, and they are what is stored, not measured: Start/Stop, the air conditioning and the lights did not follow what was done in the car. Change one in the car, and its history shows which number it was.
 - Tells where the car is every ten seconds while it drives, and every thirty while it stands (at home, over `http`, always every ten).
 - `sensor.volvo_log` has the app's log, in Home Assistant's history, so that no USB stick is needed to read it: new lines with each sending, and
   what was noted offline or before a crash as soon as there is a connection. It has no position, token or address. Its `text` is in UTC.

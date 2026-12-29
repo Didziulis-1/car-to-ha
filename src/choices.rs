@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! More of what the driver has set, from the same library as src/settings.rs: only its Get functions, as numbers whose meaning is
-//! not known yet. They are what is stored, which need not be what the car does at the moment.
+//! More of what the driver has set, from the same library as src/settings.rs: only its Get functions, as numbers. What most of them
+//! mean is not known yet. They are what is stored, which need not be what the car does at the moment: see `fan` for two that are.
 //!
 //! They were never asked for before 0.9.9. So they come after src/settings.rs has gone well, and have a count of their own of the
 //! starts that went wrong: should one of them end the app, the tyres and the set temperature are not lost with them.
@@ -73,6 +73,11 @@ unsafe impl Sync for Shared {} // the GUI thread only
 static STATE: Shared = Shared(RefCell::new(State { stage: 0, began: 0, looked: 0, functions: Vec::new(), values: Vec::new(), lines: 0, news: false }));
 
 pub fn values() -> Values { STATE.0.borrow().values.clone() }
+/// These two were tried in a car: they are what is set at the moment, 0 for off. The fan's is 0 too while the climate or the ignition is off.
+pub fn fan(v: &Values) -> Option<i32> { get(v, "fan_level") }
+pub fn seat_heat_driver(v: &Values) -> Option<i32> { get(v, "seat_heat_driver") }
+/// 255 is none, as in src/settings.rs.
+fn get(v: &Values, key: &str) -> Option<i32> { v.iter().find(|(i, n)| ALL[*i].key == key && *n != 255).map(|(_, n)| *n) }
 /// Once after one of them has changed: worth telling soon.
 pub fn news() -> bool { core::mem::take(&mut STATE.0.borrow_mut().news) }
 pub fn lines(v: &Values) -> impl Iterator<Item = (&'static str, i32)> + '_ { v.iter().map(|(i, n)| (ALL[*i].name, *n)) }
