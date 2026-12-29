@@ -85,12 +85,12 @@ NAMES = ['?GetInstance@QVICIFCarSignal@@SAPAV1@XZ', '?Initialize@QVICIFCarSignal
          '?GetIgnition@QVICIFCarStat@@QBA?AW4QVICIF_IGN@QVICIFCommon@@XZ', '?GetInfo@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info@@XZ',
          '?GetVin@QVICIFCarStat@@QBA?AUQVICIF_Common_String@@XZ', '?GetSeat@QVICIFCarStat@@QBAHH@Z', '?RequestReset@QVICIFCarStat@@QBA_NXZ',
          '?SetLock@QVICIFCarStat@@QBA_NXZ', '?GetDriverDistraction@QVICIFCarStat@@QBA?AUQVICIF_CarStat_Info@@XZ', '?GetMode@QVICIFMedia@@QBAHXZ', '?GetBuffer@QVICIFCarStat@@QAAPAXXZ']
-MANY = ['GetA', 'GetB'] + [f'GetC{n:04}' for n in range(1598)]
+MANY = ['GetA', 'GetB'] + [f'GetC{n:04}' for n in range(3098)]
 # a program with names in both kinds of letters, at even and odd places, one across the border of two blocks, and what is none
 HUB = b'MZ\0' + b'.?AVVFSpeedHandler@@\0' + 'VFFuelHandler'.encode('utf-16-le') + b'\0\0' + b'VFHandler\0Notifying\0VFOther\0' + 'NotifyLowFuel'.encode('utf-16-le') + b'\0\0'
 HUB = HUB.ljust(32768 - 5, b'\1') + b'VFDoorHandler\0' + b'\2' * 50000
 # as the unit's linker leaves it: the library's own name, then all others, in order
-APS_NAMES = sorted(['??0APS_UserDataSetting@@QAA@XZ', '?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ', '?GetFuelLevel@APS_Car@@QAAHXZ'] + [f'?Get{n:03}@APS_Car@@QAAHXZ' for n in range(300)])
+APS_NAMES = sorted(['??0APS_UserDataSetting@@QAA@XZ', '?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ', '?GetFuelLevel@APS_Car@@QAAHXZ'] + [f'?Get{n:04}@APS_Car@@QAAHXZ' for n in range(2486)])
 ROM = b'\0'.join(n.encode() for n in ['AppSettingLib.dll'] + APS_NAMES) + b'\0'
 ROM_FILE = out.resolve() / 'rom.bin'
 MORE = {'ha.a': HA_ON, 'Windows/QtVictoriaIF.dll': library(NAMES)}
@@ -198,8 +198,8 @@ SCENES = {
     'find-again': (f'{HERE} --state 0.3,4 --exit-after 24', ['[find] was done in a run before', '[ha] published'], {**MORE, 'find-done.txt': VERSION}, ['looks for']),
     'find-new-version': (f'{HERE} --state 0.3,4 --exit-after 26', ['[find] looks for', '[find] done'], {**MORE, 'find-done.txt': b'0.9.3-beta'}, ['was done']),
     # the library that is in the ROM: its names out of the app's own memory, in each of the two ways of reading
-    'find-loaded': (f'{HERE} --settings --rom {ROM_FILE} --state 0.3,4 --exit-after 40', ['as the app has it loaded: 304 names; pages read ', ' and 0, not there', '[find] AppSettingLib.dll ??0APS_UserDataSetting', '?GetFuelLevel@APS_Car@@QAAHXZ', '[find] done', '[set] goes well', '[ha] published'], MORE, ['?Import@@', 'left out']),
-    'find-loaded-other-way': (f'{HERE} --settings --rom {ROM_FILE} --no-export ReadProcessMemory --state 0.3,4 --exit-after 40', ['as the app has it loaded: 304 names; pages read 0 and ', '?GetFuelLevel@APS_Car@@QAAHXZ', '[find] done'], MORE),
+    'find-loaded': (f'{HERE} --settings --rom {ROM_FILE} --state 0.3,4 --exit-after 40', ['as the app has it loaded: 2490 names; pages read ', ' and 0, not there', '[find] ?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ ?GetFuelLevel@APS_Car@@QAAHXZ', '??0APS_UserDataSetting@@QAA@XZ AppSettingLib.dll', '[find] done', '[set] goes well', '[ha] published'], MORE, ['?Import@@', 'left out', 'on the stick only']),
+    'find-loaded-other-way': (f'{HERE} --settings --rom {ROM_FILE} --no-export ReadProcessMemory --state 0.3,4 --exit-after 40', ['as the app has it loaded: 2490 names; pages read 0 and ', '?GetFuelLevel@APS_Car@@QAAHXZ', '[find] done'], MORE),
     'find-loaded-nothing': (f'{HERE} --settings --state 0.3,4 --exit-after 32', ['as the app has it loaded: 0 names; pages read 0 and 0, not there 1024', '[find] done', '[ha] published'], MORE),
     'find-loaded-ends-it': (f'{HERE} --settings --rom {ROM_FILE} --rom-crash --state 0.3,4 --exit-after 32', ["looks for the unit's files"], {**MORE, 'find-tries.txt': VERSION + b' 1'}, ['[find] done', 'left out']),
     'find-loaded-left-out': (f'{HERE} --settings --rom {ROM_FILE} --rom-crash --state 0.3,4 --exit-after 32', ['the loaded library is left out', '[find] done', '[ha] published'], {**MORE, 'find-tries.txt': VERSION + b' 2'}, ['as the app has it']),

@@ -156,6 +156,9 @@ a destination for the car's navigation (it would be the first thing that this ap
   with `[car] a little:` and is on the stick only.
 * Tried without any change in these bytes: the seat belt, the heating of the seats, the gear, the handbrake and the drive mode. Locking the car is still to be tried with the lines above.
 
+* The list of the names in `AppSettingLib.dll` that went to Home Assistant was cut after the first 1500 of 2490, so none of the names from `?GetThirdRow...` on was seen there. Now up
+  to 3000 go to the log, the last ones first. It takes about four minutes until all are there. The app only lists them and calls none.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its

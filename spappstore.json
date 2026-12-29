@@ -10,8 +10,8 @@
       "summary": "Beta. Sends position, speed, trip, range, doors and tyres to Home Assistant. Made from Sensus HA by elliotnash.",
       "author": "elliotnash",
       "url": "https://github.com/Didziulis-1/car-to-ha/releases/download/v0.9.8-beta/0x000000E7-0.9.8-beta.zip",
-      "size": 1212240,
-      "sha256": "71fc7e6e1d8fc338c0932f57292af858f83c25133f6e5d50a78bcd1c17db6996",
+      "size": 1212572,
+      "sha256": "314952fbf24f3fc562db2e37705de51f58a08f272cfba7c3650d27b873a585ad",
       "ihu": [
         "3.0"
       ]

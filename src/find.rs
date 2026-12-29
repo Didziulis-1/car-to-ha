@@ -39,7 +39,7 @@ const LONGEST_LIST: usize = 1 << 20;
 const NAMES: &str = "file-names.txt"; // the host copies it to the stick
 const LONGEST: i32 = 4 << 20;
 const BLOCK: usize = 32 << 10;
-const MOST_LOGGED: usize = 1500;
+const MOST_LOGGED: usize = 3000; // AppSettingLib.dll was seen to have 2490
 const MOST_FOUND: usize = 3000;
 const FOLDER: u32 = 0x10;
 
@@ -197,7 +197,9 @@ fn search(memory: bool) -> (Vec<String>, String) {
         match longest_list(|i, b| unsafe { ihu_x_settings_page(i, b.as_mut_ptr()) }) {
             None => lines.push(format!("{OWN}: it is not loaded")),
             Some((list, [none, one, two])) => {
-                let names = names_in(&list);
+                let mut names = names_in(&list);
+                // the last ones first: up to 0.9.7 the list was cut after 1500, and those that were cut off are what is missing
+                names.reverse();
                 tell(&mut lines, &mut all, format!("{OWN}: {} names; pages read {one} and {two}, not there {none}", names.len()), &names);
             }
         }
