@@ -9,6 +9,7 @@ pub type Line = (String, String);
 const NONE: &str = "—";
 
 fn line(name: &str, value: Option<String>) -> Line { (name.into(), value.unwrap_or_else(|| NONE.into())) }
+fn shut(open: bool) -> String { if open { "Open" } else { "Shut" }.into() }
 /// "2026-12-28 06:40 UTC"
 fn time(utc: u32) -> Option<String> { (utc != 0).then(|| format!("{} UTC", iso(utc)[..16].replace('T', " "))) }
 
@@ -21,7 +22,14 @@ pub fn known(t: &Telemetry, trip: &Report) -> Vec<Line> {
         line("Trip, or the last one", began.then(|| format!("{:.1} km", trip.metres / 1000.0))),
         line("Driving time", began.then(|| format!("{:.0} min", trip.seconds / 60.0))),
         line("Last parked", time(trip.parked)),
-        line("Driver's door", t.door.map(|open| if open { "Open" } else { "Shut" }.into())),
+        line("Driver's door", t.door.map(shut)),
+        line("Other doors (test)", telemetry::any_open(&t.open[1..telemetry::BOOT]).map(shut)),
+        line("Boot (test)", t.open[telemetry::BOOT].map(shut)),
+        line("Windows (test)", telemetry::any_open(&t.open[telemetry::WINDOWS]).map(shut)),
+        line("Roof (test)", t.open[telemetry::ROOF].map(shut)),
+        line("Average speed, this trip (test)", t.averages[0].map(|v| format!("{v} km/h"))),
+        line("Average speed, long time (test)", t.averages[1].map(|v| format!("{v} km/h"))),
+        line("Day or night", t.day.map(|day| if day { "Day" } else { "Night" }.into())),
     ];
     let v = t.settings.as_ref();
     let tyres = v.map_or([None; 4], settings::tyres);
@@ -44,13 +52,14 @@ pub fn raw(t: &Telemetry) -> Vec<Line> {
     }
     if let Some(car) = &t.raw_car {
         for (i, b) in car.chunks_exact(4).enumerate() {
-            let what = match i * 4 { 20 => " distance unit", 24 => " fuel, average", 32 => " fuel, last km", 36 => " range", _ => "" };
+            let what = match i * 4 { 0 => " day 1, night 2", 16 => " speed unit", 20 => " distance unit", 24 => " fuel, average", 28 => " average speed", 32 => " fuel, last km", 36 => " range", _ => "" };
             all.push(line(&format!("Car {}{what}", i * 4), Some(telemetry::i32le(b).to_string())));
         }
     }
     if let Some(extra) = &t.raw_extra {
         for (i, b) in extra.iter().enumerate() {
-            all.push(line(&format!("Extra {i}{}", if i == 0 { " driver's door" } else { "" }), Some(b.to_string())));
+            const NAMES: [&str; 14] = [" driver's door", " door 2", " door 3", " door 4", " boot", " window 1", " window 2", " window 3", " window 4", " roof", " climate", " climate", " air", ""];
+            all.push(line(&format!("Extra {i}{}", NAMES[i]), Some(b.to_string())));
         }
     }
     // not its first eight bytes, the position, and not the six of the time

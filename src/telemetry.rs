@@ -77,6 +77,11 @@ pub struct Telemetry {
     pub range_km: Option<u32>,
     /// The driver's door is open.
     pub door: Option<bool>,
+    /// What is open: see `openings`.
+    pub open: [Option<bool>; OPENINGS],
+    /// In km/h: of this trip, and over a long time. See `average`.
+    pub averages: [Option<u8>; 2],
+    pub day: Option<bool>,
     pub raw_car: Option<[u8; 40]>,
     pub raw_extra: Option<[u8; 14]>,
     pub raw_gnss: Option<[u8; 24]>,
@@ -188,10 +193,10 @@ pub fn sample() -> Telemetry {
     }
 }
 
-struct Watch { motion: Motion, trip: Trip, door: Option<bool>, news: bool, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
+struct Watch { motion: Motion, trip: Trip, open: [Option<bool>; OPENINGS], averages: [Option<u8>; 2], news: bool, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
 struct Shared(RefCell<Watch>);
 unsafe impl Sync for Shared {} // the GUI thread only
-static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), door: None, news: false, seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
+static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), open: [None; OPENINGS], averages: [None; 2], news: false, seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
 /// About a megabyte of log. It is for finding out what the bytes mean, not for ever.
 const MOST_LINES: u32 = 6000;
 
@@ -221,9 +226,11 @@ pub fn watch() -> Option<String> {
             if w.trip.fix(t, trip::utc(&g[14..20]), lat, lon, kmh) { w.news = true }
         }
     }
-    let door = if has_extra { door(&extra) } else { None };
-    if door.is_some() && w.door.is_some() && door != w.door { w.news = true }
-    if door.is_some() { w.door = door }
+    for (i, open) in openings(&extra).into_iter().enumerate().filter(|(_, open)| has_extra && open.is_some()) {
+        if w.open[i].is_some() && open != w.open[i] { w.news = true }
+        w.open[i] = open;
+    }
+    if let Some((which, kmh)) = average(&car).filter(|_| has_car) { w.averages[which] = Some(kmh) }
     let changed = car != w.car || extra != w.extra;
     if !(moved || changed) || w.lines >= MOST_LINES { return None }
     w.lines += 1;
@@ -242,9 +249,34 @@ fn range(car: &[u8; 40]) -> Option<u32> {
     let n = i32le(&car[36..]);
     (i32le(&car[20..]) == 0 && (1..=2000).contains(&n)).then_some(n as u32)
 }
-/// The first byte: 2 all the time, and 1 when the driver got out. 0 while nothing is known. The other doors were not seen to change yet.
-fn door(extra: &[u8; 14]) -> Option<bool> {
-    match extra[0] { 1 => Some(true), 2 => Some(false), _ => None }
+/// The driver's door, the three others, the boot, the four windows and the roof.
+pub const OPENINGS: usize = 10;
+pub const BOOT: usize = 4;
+pub const WINDOWS: core::ops::Range<usize> = 5..9;
+pub const ROOF: usize = 9;
+/// The first ten bytes. A door is 2 when shut and 1 when open, seen with the driver's; 0 while nothing is known. That the next ones
+/// are the other doors, the boot, the windows and the roof is how two other apps, Dash and Car Test, read them. Windows and roof were
+/// 1 on all drives in the rain and cold, so that is taken for shut, and all else for open. Which one is which was not tried yet.
+fn openings(extra: &[u8; 14]) -> [Option<bool>; OPENINGS] {
+    core::array::from_fn(|i| match (i <= BOOT, extra[i]) {
+        (_, 0 | 0xFF) => None,
+        (true, n) => match n { 1 => Some(true), 2 => Some(false), _ => None },
+        (false, n) => Some(n != 1),
+    })
+}
+/// Whether any of them is open; None: nothing is known of any.
+pub fn any_open(some: &[Option<bool>]) -> Option<bool> { some.iter().flatten().copied().reduce(|a, b| a || b) }
+
+/// Byte 28, the average speed, goes back and forth between two numbers. One stays the same all day (33, then 32). The other has 256
+/// added: on two days it grew on the way, fell while the car stood with the ignition on, and began anew after a night. The unit of speed
+/// is at 16, 0 for km/h. Returns 0 or 1, the place in `averages`.
+fn average(car: &[u8; 40]) -> Option<(usize, u8)> {
+    let n = i32le(&car[28..]);
+    match (i32le(&car[16..]), n) { (0, 1..=255) => Some((1, n as u8)), (0, 256..=511) => Some((0, n as u8)), _ => None }
+}
+/// The first number: 1 at midday, 2 in the evening and before sunrise.
+fn day(car: &[u8; 40]) -> Option<bool> {
+    match i32le(car) { 1 => Some(true), 2 => Some(false), _ => None }
 }
 
 /// How many the last position came with.
@@ -260,15 +292,15 @@ pub fn place_now() -> Option<(f64, f64)> {
 /// The trip that is under way, or the last one.
 pub fn trip() -> trip::Report { WATCH.0.borrow().trip.report }
 pub fn set_trip(r: trip::Report) { WATCH.0.borrow_mut().trip.report = r }
-/// Once after the car has come to stand, or the driver's door has moved: worth telling before the unit goes to sleep.
+/// Once after the car has come to stand, or a door, the boot, a window or the roof has moved: worth telling before the unit goes to sleep.
 pub fn news() -> bool { core::mem::take(&mut WATCH.0.borrow_mut().news) }
 
 fn sample_live() -> Telemetry {
     let mut t = Telemetry::default();
     let mut car = [0u8; 40];
-    if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car); t.range_km = range(&car) }
+    if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car); t.range_km = range(&car); t.day = day(&car) }
     let mut extra = [0u8; 14];
-    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.raw_extra = Some(extra); t.door = door(&extra) }
+    if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.raw_extra = Some(extra); t.open = openings(&extra); t.door = t.open[0] }
     t.settings = crate::settings::values();
     let mut g = [0u8; 24];
     if unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } != 0 {
@@ -277,6 +309,7 @@ fn sample_live() -> Telemetry {
         t.raw_gnss = Some(g);
     }
     let w = WATCH.0.borrow();
+    t.averages = w.averages;
     t.speed_kmh = w.motion.speed(now());
     t.heading_deg = w.motion.heading();
     t

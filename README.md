@@ -122,6 +122,9 @@ Over the internet the connection is `https`, and the server's certificate is che
   (`binary_sensor.volvo_driver_door`), the trip (`sensor.volvo_trip_distance`, `sensor.volvo_trip_time`), when the car last came to
   stand (`sensor.volvo_last_parked`), and how the app itself is doing (`sensor.volvo_app`: on the screen or hidden, its version, how
   many sends failed in each, the longest gap, the minutes since it was started). These go out when they change.
+- Also sends, as a test, what is open: the other doors (`binary_sensor.volvo_other_doors`), the boot (`binary_sensor.volvo_boot`), the windows
+  (`binary_sensor.volvo_windows`) and the roof (`binary_sensor.volvo_roof`). A change is sent at once. Which door or window is number 2, 3 or 4 is not known yet. And two average
+  speeds of the car's own: of this trip (`sensor.volvo_average_speed`) and over a long time (`sensor.volvo_average_speed_long`).
 - Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`; which wheel is which is not known yet) and the fuel use of about the last
   kilometre (`sensor.volvo_fuel_last_km`, a test), if the unit gives them.
 - Where the car was while it was offline is sent once there is a connection again, up to an hour of driving: `sensor.volvo_gps_late`, whose state is the time

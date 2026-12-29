@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use crate::http;
 use crate::settings;
-use crate::telemetry::{hex, Telemetry};
+use crate::telemetry::{any_open, hex, Telemetry, BOOT, ROOF, WINDOWS};
 use crate::trip::{iso, Report};
 use crate::unit;
 
@@ -145,6 +145,26 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     }
     if let Some(open) = t.door {
         add("binary_sensor", "driver_door", format!("\"{}\"", if open { "on" } else { "off" }), "\"device_class\":\"door\",\"friendly_name\":\"Driver's door\"".into());
+    }
+    // what is open; for each that there are more of than one, which. Which door or window has which number is not known
+    let on = |open: bool| if open { "\"on\"" } else { "\"off\"" }.to_string();
+    let each = |what: &str, from: usize, some: &[Option<bool>]| -> String {
+        some.iter().enumerate().filter_map(|(i, open)| Some(format!("\"{what}_{}\":\"{}\",", i + from, if (*open)? { "open" } else { "shut" }))).collect()
+    };
+    if let Some(open) = any_open(&t.open[1..BOOT]) {
+        add("binary_sensor", "other_doors", on(open), each("door", 2, &t.open[1..BOOT]) + "\"device_class\":\"door\",\"friendly_name\":\"Other doors (test)\"");
+    }
+    if let Some(open) = t.open[BOOT] {
+        add("binary_sensor", "boot", on(open), "\"device_class\":\"door\",\"icon\":\"mdi:car-back\",\"friendly_name\":\"Boot (test)\"".into());
+    }
+    if let Some(open) = any_open(&t.open[WINDOWS]) {
+        add("binary_sensor", "windows", on(open), each("window", 1, &t.open[WINDOWS]) + "\"device_class\":\"window\",\"friendly_name\":\"Windows (test)\"");
+    }
+    if let Some(open) = t.open[ROOF] {
+        add("binary_sensor", "roof", on(open), "\"device_class\":\"window\",\"friendly_name\":\"Roof (test)\"".into());
+    }
+    for (kmh, name, what) in [(t.averages[0], "average_speed", "this trip"), (t.averages[1], "average_speed_long", "long time")] {
+        if let Some(v) = kmh { add("sensor", name, format!("{v}"), format!("\"unit_of_measurement\":\"km/h\",\"icon\":\"mdi:speedometer-medium\",\"friendly_name\":\"Average speed, {what} (test)\"")) }
     }
     if trip.moved != 0 {
         add("sensor", "trip_distance", format!("{:.1}", trip.metres / 1000.0), "\"unit_of_measurement\":\"km\",\"device_class\":\"distance\",\"icon\":\"mdi:map-marker-distance\",\"friendly_name\":\"Trip distance\"".into());

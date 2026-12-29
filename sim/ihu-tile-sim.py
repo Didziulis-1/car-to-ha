@@ -291,7 +291,7 @@ class TileSim(S.Sim):
     def v_GetInfo_QVICIFCarSignal(self, this, out, *_):
         if this != self._vcar: self.problem('GetInfo: this and the result are swapped')
         n, unit, km = self.o.car_size, *((2, 0) if self.now() < 1 else (0, 710))      # as in the car: nothing is known at first
-        self.wr(out, (struct.pack('<12xIII4xI', unit, unit, unit, 33) + b'\1' * 1000)[:n] if n > 40 else struct.pack('<12xIII4xI4xI', unit, unit, unit, 33, km))
+        self.wr(out, (struct.pack('<12xIII4xI', unit, unit, unit, 33) + b'\1' * 1000)[:n] if n > 40 else struct.pack('<I8xIII4xI4xI', 0 if unit else 2 if self.now() > 8 else 1, unit, unit, unit, 0 if unit else 256 + 7 if int(self.now()) % 4 < 2 else 33, km))
         return out
     # more that a 3.0's might have (tests/run.py makes a file with their names)
     def v_GetTirePressure_QVICIFCarSignal(self, this, out, *_):
@@ -331,7 +331,7 @@ class TileSim(S.Sim):
         lat, lon = lat + m * math.cos(math.radians(deg)) / 111195, lon + m * math.sin(math.radians(deg)) / 111195 / math.cos(math.radians(lat))
         u = lambda deg: round(deg * 3_600_000) & 0xFFFFFFFF
         self.todo.append((self.r32(self.r32(self._vcb) + 4), self._vcb, u(lon), u(lat), 0x100D09))        # the rest as it came in the car, but for the time
-    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, 2, 2, 2, 2, 1, 1, 1, 1, 1, 0xE1, 0, 2, 0]) if self.now() >= 1 else bytes(14)); return out
+    def v_GetInfoExtension_QVICIFCarSignal(self, this, out, *_): self.wr(out, bytes([1 if self.now() >= self.o.door_opens else 2, *((1 if i < 5 else 3) if self.now() >= self.o.opens.get(i, 1e9) else (2 if i < 5 else 1) for i in range(1, 10)), 0xE1, 0, 2, 0]) if self.now() >= 1 else bytes(14)); return out
     def v_GetInstance_QVICIFLocation(self, *_): return self.__dict__.setdefault('_vloc', self.alloc(16))
     def v_Initialize_QVICIFLocation(self, *_): return 0
     def v_SetOnEventCallback_QVICIFLocation(self, this, cb, *_): self._vcb = cb; return 0xABCD01      # a bool: the rest is rubbish
@@ -718,6 +718,7 @@ def main():
     ap.add_argument('--car-stops', type=float, default=1e9, metavar='T')
     ap.add_argument('--gps-clock', action='store_true', help='the time that comes with the position goes on')
     ap.add_argument('--door-opens', type=float, default=1e9, metavar='T', help="the driver's")
+    ap.add_argument('--opens', type=lambda s: {int(i): float(t) for i, t in (x.split('=') for x in s.split(','))}, default={}, metavar='I=T,...', help='1 to 3 the other doors, 4 the boot, 5 to 8 the windows, 9 the roof')
     ap.add_argument('--no-names', type=float, default=1e9, metavar='T', help='from then on no name can be looked up')
     ap.add_argument('--net-error-until', type=float, default=1e9, metavar='T')
     ap.add_argument('--real-net', metavar='NAME', help='https goes to this server over the real network, and nowhere else')

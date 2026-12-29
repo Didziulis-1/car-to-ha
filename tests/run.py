@@ -102,7 +102,7 @@ SCENES = {
     'full': ('--state 0.3,4 --shot 1.5,a.png --exit-after 7', ['first frame', 'state 4', 'source: Demo'], DEMO),
     'settings': (f'--state 0.3,4 {OPEN_HA} --shot 1.5,a.png --exit-after 7', ['settings loaded'], {'ha.a': HA_OFF, **DEMO}),
     # each part is opened and closed again, also with the page moved and with the keyboard there: then it is as at the start
-    'parts': (f'--state 0.3,4 --shot 1.7,a.png --tap 2,{CAR_HEAD} --shot 3,b.png --drag 3.3,300,600,300,560 --tap 4.3,380,200 --shot 5.3,c.png '
+    'parts': (f'--state 0.3,4 --shot 1.7,a.png --tap 2,{CAR_HEAD} --shot 3,b.png --drag 3.3,300,600,300,560 --drag 3.9,300,350,300,850 --tap 4.8,{CAR_HEAD} --shot 5.3,c.png '
               f'--tap 5.6,{HA_HEAD} --tap 6.4,{TOKEN} --shot 7.6,d.png --tap 8,{HA_HEAD} --shot 9.2,e.png --exit-after 10', [], {'ha.a': HA_OFF, **DEMO}),
     'eye': (f'--state 0.3,4 {OPEN_HA} --shot 1.5,a.png --tap 2,{EYE} --shot 3,b.png --tap 3.5,{EYE} --shot 4.5,c.png --exit-after 9', [], {'ha.a': HA_LONG, **DEMO}),
     'eye-typing': (f'--state 0.3,4 {OPEN_HA} --tap 2,{TOKEN} --shot 3,a.png --tap 3.5,{EYE} --shot 5,b.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
@@ -132,6 +132,12 @@ SCENES = {
     'trip-kept': (f'{HERE} --state 0.3,4 {OPEN_CAR} --shot 3,a.png --exit-after 14', ['"state":12.3,', '"state":20,', '"state":"2026-12-28T06:40:38+00:00"'], {'ha.a': HA_ON, 'trip.a': record(b'12345 1200 1798440038 1798440038')}),
     'trip-damaged': (f'{HERE} --state 0.3,4 --exit-after 14', ['[ha] published'], {'ha.a': HA_ON, 'trip.a': record(b'12345 x')}, ['volvo_trip']),
     'door': (f'{HERE} --door-opens 13 --state 0.3,4 --exit-after 19', ['"state":"off"', '"state":"on"'], {'ha.a': HA_ON}),
+    # the other doors, the boot, the windows and the roof: shut at first, then the third door, the boot and the last window open, and each is told
+    'openings': (f'{HERE} --opens 3=13,4=15,8=17,9=19 --state 0.3,4 {OPEN_CAR} --shot 22,a.png --exit-after 25',
+                 ['binary_sensor.volvo_other_doors HTTP', '"state":"off","attributes":{"door_2":"shut","door_3":"shut","door_4":"shut"', '"state":"on","attributes":{"door_2":"shut","door_3":"shut","door_4":"open"',
+                  'binary_sensor.volvo_boot HTTP', '"state":"on","attributes":{"device_class":"door","icon":"mdi:car-back"', 'binary_sensor.volvo_windows HTTP', '"state":"off","attributes":{"window_1":"shut"',
+                  '"state":"on","attributes":{"window_1":"shut","window_2":"shut","window_3":"shut","window_4":"open"', 'binary_sensor.volvo_roof HTTP', '"state":"on","attributes":{"device_class":"window","friendly_name":"Roof',
+                  'sensor.volvo_average_speed HTTP', '"state":7,', 'sensor.volvo_average_speed_long HTTP', '"state":33,'], {'ha.a': HA_ON}, ['"state":263']),
     'hidden': (f'{HERE} --state 0.3,4 --state 13,3 --state 13.6,2 --exit-after 24', ['"state":"on screen"', '"state":"hidden"'], {'ha.a': HA_ON}),
     # the server's name cannot be looked up: the address from before is used, also one from the run before, but only with a certificate
     'name-lost': (f'{HERE} --tls good.pem --no-names 5 --state 0.3,4 --exit-after 36', ['sim: no such name', '[ha] published'], OUT_ON, ['publish failed']),

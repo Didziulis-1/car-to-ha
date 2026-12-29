@@ -130,6 +130,19 @@ a destination for the car's navigation (it would be the first thing that this ap
   of its code (`[find] AppSettingLib.dll as the app has it loaded: ...`). It reads only, no other program's memory, and calls none of what it finds.
 * Should that end the app, it is left out after the second time (`find-tries.txt`).
 
+## New in 0.9.7
+
+* The other doors, the boot, the windows and the roof, two average speeds, and day or night. Where they are in the car's bytes was compared with the layout that
+  [Dash](https://github.com/Enzo-Amorim/sensus-apps) and [Car Test](https://github.com/ionut-raveica/car-test) use, and with what one car gave on 28 and 29 December 2026.
+* Seen in the car: the driver's door open and shut; all others shut; the first number 1 by day and 2 in the dark. Not seen: any other door, a window or the roof open. To try it, parked:
+  open one after the other, and look at *Car data* or at the attributes of the entities.
+* Byte 28 is the average speed, twice: the plain number stayed at 32 to 33 all day, and the one with 256 added grew on the way, fell while the car stood, and began anew after a night.
+  Not yet compared with the driver display.
+* The others call bytes 10 and 11 of the 14 "climate". Here they were 198 to 270 and changed by up to 40 within a minute, so they are shown as numbers only.
+* According to a study of a 3.2 ([sensus-ihu-architecture](https://github.com/pengee/sensus-ihu-architecture)) the fuel level in per cent does not reach the unit at all, only a low fuel
+  flag. The oil level, the door lock and the odometer do reach it, as messages to other programs.
+* It also does what 0.9.6 does, once more: list the names in `AppSettingLib.dll`.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its
