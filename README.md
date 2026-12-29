@@ -79,6 +79,15 @@ scripts (`turn_on`), buttons (`press`) and automations (`trigger`). With `ask`, 
 - The file replaces all buttons: put it on the stick with all the lines you want, the server and the token too. With no `button` line in it, the buttons are gone.
 - They work also while **Publish to Home Assistant** is off.
 
+## Test buttons
+
+At the end of the full screen, closed and off at each start. They try whether the app can change the climate: the fan one level higher, or the driver's temperature half a degree, for ten
+seconds, and then back. **It is not known yet what a car does with it**: perhaps only a stored number changes. The app or the unit's screen may restart, and the value may have to be set
+by hand afterwards. If you do not want to try this, leave them off: then nothing in the car is ever set.
+
+They work only while the car stands with the ignition on, about a minute after the start, and need a second tap. Home Assistant cannot press them. If the car drives off, the value is set
+back at once. If the car or you have changed it meanwhile, it is left as it is. A test during which the app ended is not offered again by the same version, and shows what the value was.
+
 ## Dashboard
 
 ![the dashboard in Home Assistant](docs/screenshot-dashboard.png)
@@ -146,7 +155,7 @@ Over the internet the connection is `https`, and the server's certificate is che
   `which` has the names of those that are open; number 1 is the driver's, 2 the front passenger's, 3 behind the driver, 4 behind the passenger. And two average
   speeds of the car's own: of this trip, TA (`sensor.volvo_average_speed`), and over a long time, TM (`sensor.volvo_average_speed_long`).
 - Also sends the temperature that is set on the driver's side (`sensor.volvo_driver_temperature`, or `LO` and `HI`), and as a test whether the ignition is on
-  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how warm the air from the vents is (`sensor.volvo_vent_air`, only while the climate works). They can be read only: the app changes nothing in the car.
+  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how warm the air from the vents is (`sensor.volvo_vent_air`, only while the climate works). These are only read. The app sets nothing in the car, but for the two *Test buttons* above.
 - Also sends the fan (`sensor.volvo_fan`, 0 to 5) and the driver's seat heating (`sensor.volvo_seat_heat_driver`, 0 to 3), both 0 for off, and whether the climate works
   (`binary_sensor.volvo_climate`; it is off too while a door is open for more than about five seconds). There is nothing yet that tells whether the engine runs.
 - Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`; which wheel is which is not known yet) and the fuel use of about the last

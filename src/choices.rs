@@ -72,6 +72,8 @@ struct Shared(RefCell<State>);
 unsafe impl Sync for Shared {} // the GUI thread only
 static STATE: Shared = Shared(RefCell::new(State { stage: 0, began: 0, looked: 0, functions: Vec::new(), values: Vec::new(), lines: 0, news: false }));
 
+/// The library answers these too, and has for a while.
+pub fn well() -> bool { STATE.0.borrow().stage == 2 }
 pub fn values() -> Values { STATE.0.borrow().values.clone() }
 /// These two were tried in a car: they are what is set at the moment, 0 for off. The fan's is 0 too while the climate or the ignition is off.
 pub fn fan(v: &Values) -> Option<i32> { get(v, "fan_level") }

@@ -37,6 +37,12 @@ export global State {
     in property <string> trouble;           // more about one that did not go well
     callback press(int);
 
+    in-out property <bool> trials-open;     // src/trial.rs: the part of the page, and the switch in it. Off at each start
+    in-out property <bool> trials-on;
+    in property <[Act]> trials;
+    in property <string> trial-note;
+    callback try-it(int);
+
     in property <string> ha-title: "Home Assistant";
     // Home Assistant settings, two-way with the fields; saved by save-settings()
     in-out property <string> ha-host;

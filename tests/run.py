@@ -51,6 +51,10 @@ EYE, TOKEN = '669,500', '300,500'
 HA_HEAD, CAR_HEAD = '380,155', '380,262'                # a tap there opens a part, or closes it
 BUTTONS = record(b'button=Gate|cover.gate|cover.toggle|ask\nbutton=\xc5\xa0viesa|light.hall|light.toggle\nbutton=Heating|climate.house|climate.turn_on\nbutton=Evening|scene.evening|scene.turn_on\n')
 GATE, LIGHT, TILE_LIGHT = '200,150', '560,150', '380,725'
+TRIAL_HEAD, TRIAL_ON, TRY_FAN, TRY_TEMP = '380,370', '80,541', '200,618', '560,618'
+OPEN_TRIAL = f'--tap 1.5,{TRIAL_HEAD} --tap 2.3,{TRIAL_ON}'
+TRIAL = f'--settings --fuel 97,212,0,104 --set-temperature 8 --choose 0,GetFanLevelFrontSetting,3 --state 0.3,4 {OPEN_TRIAL}'
+twice = lambda t, at: f'--tap {t},{at} --tap {t + 1},{at}'
 OPEN_HA, OPEN_CAR = f'--tap 1,{HA_HEAD}', f'--tap 1,{CAR_HEAD}'
 HA_LAN = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n1')
 HERE = '--car 51.4779,-0.0015'                          # a stand-in for the car's library (Greenwich)
@@ -156,6 +160,27 @@ SCENES = {
     'choices-less': (f'{HERE} --settings --no-export GetFanLevelFrontSetting --state 0.3,4 --exit-after 36', ['misses ?GetFanLevelFrontSetting@APS', '{"air_conditioning":1'], {'ha.a': HA_ON}, ['fan_level']),
     'choices-end-it': (f'{HERE} --settings --choice-crash --state 0.3,4 --exit-after 45', ['[choice] asks'], {'ha.a': HA_ON, 'choice-tries.txt': VERSION + b' 1'}, ['[choice] goes well']),
     'choices-left-out': (f'{HERE} --settings --choice-crash --fuel 97,212,0,104 --state 0.3,4 --exit-after 40', ['[choice] left out', 'sensor.volvo_tyre_1 HTTP'], {'ha.a': HA_ON, 'choice-tries.txt': VERSION + b' 2'}, ['[choice] asks', 'car_settings']),
+    # the test buttons: they are not there until the switch is on
+    'trial-look': (f'--state 0.3,4 --shot 1.2,a.png {OPEN_TRIAL} --shot 3.2,b.png --exit-after 5', ['first frame'], {'ha.a': HA_OFF}, ['sim: Set']),
+    'trial-fan': (f'{HERE} {TRIAL} --tap 48,{TRY_FAN} --shot 48.8,a.png --tap 49,{TRY_FAN} --shot 52,b.png --shot 64,c.png --exit-after 66', ['[trial] fan: is 3, sets 4', 'reads 4', 'is 4, sets 3 back', 'reads 3', 'level 4 and is level 3 again'], {'ha.a': HA_ON}),
+    'trial-temperature': (f'{HERE} {TRIAL} {twice(48, TRY_TEMP)} --shot 64,a.png --exit-after 66', ['temperature: is 8, sets 9', 'is 9, sets 8 back', '19.5 °C and is 19.0 °C again'], {'ha.a': HA_ON}),
+    # the car puts it back, or it never changes: then the app sets nothing more
+    'trial-undone': (f'{HERE} {TRIAL} --set-does undone {twice(48, TRY_FAN)} --exit-after 65', ['reads 4', 'is 3, left as it is', 'then something else set it to level 3'], {'ha.a': HA_ON}),
+    'trial-nothing': (f'{HERE} {TRIAL} --set-does nothing {twice(48, TRY_TEMP)} --exit-after 65', ['is 8, left as it is', 'The number did not change'], {'ha.a': HA_ON}),
+    # it ends the app: not offered again, and what it was is on the screen
+    'trial-ends-it': (f'{HERE} {TRIAL} --set-does ends {twice(48, TRY_FAN)} --exit-after 65', ['[trial] fan: is 3, sets 4'], {'ha.a': HA_ON}),
+    'trial-left-out': (f'{HERE} {TRIAL} {twice(48, TRY_FAN)} --shot 50.5,a.png --exit-after 52', ['the app ended during it, and it was 2 before', 'Before it: level 2'], {'ha.a': HA_ON, 'trial-fan.txt': VERSION + b' 2'}, ['sim: Set']),
+    'trial-other-version': (f'{HERE} {TRIAL} {twice(48, TRY_FAN)} --exit-after 66', ['sets 3 back'], {'ha.a': HA_ON, 'trial-fan.txt': b'0.9.1-beta 2'}, ['ended during']),
+    # the car drives off: back at once. And all that is refused
+    'trial-drives-off': (f'{HERE} {TRIAL} --car-moves 30,90 --car-starts 51 {twice(48, TRY_FAN)} --exit-after 62', ['is 4, sets 3 back'], {'ha.a': HA_ON}),
+    'trial-driving': (f'{HERE} {TRIAL} --car-moves 30,90 {twice(48, TRY_FAN)} --exit-after 52', ['Only while the car stands'], {'ha.a': HA_ON}, ['sim: Set']),
+    'trial-one-tap': (f'{HERE} {TRIAL} --tap 48,{TRY_FAN} --tap 54.5,{TRY_FAN} --tap 54.8,{TRY_FAN} --exit-after 58', ['[choice] goes well'], {'ha.a': HA_ON}, ['sim: Set']),
+    'trial-early': (f'{HERE} {TRIAL} {twice(6, TRY_FAN)} --exit-after 10', ['Not ready'], {'ha.a': HA_ON}, ['sim: Set']),
+    'trial-ignition': (f'{HERE} {TRIAL} --ignition-off 40 {twice(48, TRY_FAN)} --exit-after 52', ['Only with the ignition on'], {'ha.a': HA_ON}, ['sim: Set']),
+    'trial-fan-off': (f'{HERE} {TRIAL} --choose 40,GetFanLevelFrontSetting,0 {twice(48, TRY_FAN)} --exit-after 52', ['level from 1 to 4'], {'ha.a': HA_ON}, ['sim: Set']),
+    'trial-fan-most': (f'{HERE} {TRIAL} --choose 40,GetFanLevelFrontSetting,5 {twice(48, TRY_FAN)} --exit-after 52', ['level from 1 to 4'], {'ha.a': HA_ON}, ['sim: Set']),
+    'trial-high': (f'{HERE} {TRIAL} --set-temperature 25 {twice(48, TRY_TEMP)} --exit-after 52', ['17 to 26.5'], {'ha.a': HA_ON}, ['sim: Set']),
+    'trial-lacks': (f'{HERE} {TRIAL} --no-export SetTempDriver {twice(48, TRY_TEMP)} --exit-after 54', ['the unit does not have it'], {'ha.a': HA_ON}, ['sim: Set']),
     # the buttons for Home Assistant. A gate needs a second tap, in time, and one that is no bounce; whatever goes wrong, it is sent once
     'button': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{LIGHT} --shot 3.5,b.png --exit-after 6', ['sent POST /api/services/light/toggle HTTP', '{"entity_id":"light.hall"}', '[ha] button 2: done'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['cover', '/api/states']),
     'button-ask': (f'--state 0.3,4 --tap 2,{GATE} --shot 2.8,a.png --tap 3.3,{GATE} --shot 4.6,b.png --exit-after 6', ['sent POST /api/services/cover/toggle HTTP', '{"entity_id":"cover.gate"}', '[ha] button 1: done'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['light.hall"']),
@@ -320,7 +345,7 @@ def scene(name):
                        capture_output=True, text=True, timeout=90)
     log = p.stdout + p.stderr
     (d / 'log.txt').write_text(log)
-    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'more-ends-it', 'fuel-ends-it', 'find-loaded-ends-it', 'choices-end-it') else 0))
+    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'more-ends-it', 'fuel-ends-it', 'find-loaded-ends-it', 'choices-end-it', 'trial-ends-it') else 0))
     bad += [f'no {t!r} in the log' for t in want if t not in log] + [f'{t!r} is in the log' for t in never if t in log]
     if name in SETTINGS:
         kept = max((f.read_bytes() for f in data.glob('ha.?')), key=lambda b: struct.unpack('<I', b[4:8]), default=b'')[16:]
@@ -339,6 +364,13 @@ def scene(name):
         told = lambda what: re.findall(rf'volvo_{what} HTTP.*?"state":"?(\w+)', log)
         if told('climate') != ['on', 'off', 'on']: bad.append(f'climate told: {told("climate")}')
         if name == 'climate' and told('fan') != ['1', '0', '3']: bad.append(f'fan told: {told("fan")}')
+    if name.startswith('trial'):
+        did = [(what, int(n), float(at)) for what, n, at in re.findall(r'sim: Set(\w+?)(?:Front\w+|Driver) (\d+) at ([\d.]+)', log)]
+        due = {'trial-fan': [4, 3], 'trial-temperature': [9, 8], 'trial-undone': [4], 'trial-nothing': [9], 'trial-ends-it': [4], 'trial-other-version': [4, 3], 'trial-drives-off': [4, 3]}.get(name, [])
+        if [n for _, n, _ in did] != due: bad.append(f'was set: {did}')
+        if len(due) == 2 and not (9.9 < did[-1][2] - did[0][2] < 10.6 if name != 'trial-drives-off' else did[-1][2] - did[0][2] < 6): bad.append(f'set back at the wrong time: {did}')
+        kept = (data / 'trial-fan.txt').read_bytes() if (data / 'trial-fan.txt').exists() else b'none'
+        if kept != {'trial-ends-it': VERSION + b' 3', 'trial-left-out': VERSION + b' 2'}.get(name, b'none'): bad.append(f'kept of the test: {kept}')
     if name == 'choices-end-it' and (data / 'choice-tries.txt').read_bytes() != VERSION + b' 2': bad.append('the try is not counted')
     if name in TRIES and (data / 'car-tries.txt').read_bytes() != TRIES[name]:
         bad.append(f'tries: {(data / "car-tries.txt").read_bytes()}')
@@ -450,12 +482,12 @@ def pictures():
     tile.paste(bare, (8, 320, 756, 896))
     if len(tile.getcolors(1 << 20)) != 1:
         bad.append('something is drawn outside the tile')
-    # the full screen: two parts, closed at the start. Open, the list of car data has a value in each of its first lines
+    # the full screen: three parts, closed at the start. Open, the list of car data has a value in each of its first lines
     light = lambda p, x0, x1, y0, y1: any(min(p.getpixel((x, y))) > 180 for x in range(x0, x1) for y in range(y0, y1))
     a, b, c, d, e = (pic(f'parts/{n}.png') for n in 'abcde')
     for name, p in (('full', pic('full/a.png')), ('parts', a)):
-        if not light(p, 40, 300, 125, 155) or not light(p, 40, 300, 235, 262) or light(p, 20, 730, 320, 900):
-            bad.append(f'{name}: not two closed parts')
+        if not light(p, 40, 300, 125, 155) or not light(p, 40, 300, 235, 262) or not light(p, 40, 300, 343, 370) or light(p, 20, 730, 425, 900):
+            bad.append(f'{name}: not three closed parts')
     if not all(light(b, 550, 710, 328 + 39 * n - 14, 328 + 39 * n + 14) for n in range(14)):
         bad.append('the car data is not listed')
     if d.getpixel((18, 890)) == a.getpixel((18, 890)):

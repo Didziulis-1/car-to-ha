@@ -22,6 +22,7 @@ mod late;
 mod more;
 mod motion;
 mod settings;
+mod trial;
 mod trip;
 
 const SCALE: f32 = 1.4; // as in build.rs
@@ -228,6 +229,9 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
     load_settings(&ui);
     buttons::load();
     ui.global::<State>().on_press(|i| buttons::tap(i as usize));
+    trial::load(&|s| log(s));
+    let weak = ui.as_weak();
+    ui.global::<State>().on_try_it(move |i| if weak.upgrade().is_some_and(|ui| ui.global::<State>().get_trials_on()) { trial::tap(i as usize, &|s| log(s)) });
     let weak = ui.as_weak();
     ui.global::<State>().on_save_settings(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -574,6 +578,7 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
     settings::beat(&|s| log(s));
     choices::beat(&|s| log(s));
     find::beat(&|s| log(s));
+    trial::beat(&|s| log(s));
     press_tick();
     test_tick();
     keep_way();
@@ -603,6 +608,11 @@ fn show<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, lines: Vec<T>, set: im
         static LOG: AtomicU32 = AtomicU32::new(0);
         let st = a.ui.global::<State>();
         show_buttons(&st);
+        if st.get_trials_open() {
+            let (all, note) = trial::shown();
+            show(&st.get_trials(), all.into_iter().map(|(name, note, how)| Act { name: name.into(), note: note.into(), how }).collect(), |m| st.set_trials(m));
+            st.set_trial_note(note.into());
+        }
         // at once when the list was opened for the first time
         if t.wrapping_sub(UI.load(Relaxed)) >= 500 || st.get_car_open() && st.get_known().row_count() == 0 {
             UI.store(t, Relaxed);

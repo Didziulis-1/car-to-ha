@@ -137,6 +137,7 @@ class TileSim(S.Sim):
         if dll == APS:
             short = {'??0': 'make', '??1': 'unmake'}.get(name[:3]) or name.split('@')[0].lstrip('?')
             if short in self.o.no_export: return None
+            if 'APS_UserDataEditor' in name: return self.setter(short) if short[:3] == 'Set' else getattr(self, 'e_' + short, None)
             return getattr(self, 's_' + short, None) or (self.choice(short, name[-4]) if re.fullmatch(r'\?Get\w+@APS_UserDataSetting@@QAA[EF]XZ', name) else None)
         if dll == 'iphlpapi.dll': return getattr(self, 'i_' + name, None)
         if dll == 'fwpuclnt.dll': return getattr(self, 'f_' + name, None)
@@ -322,13 +323,32 @@ class TileSim(S.Sim):
     def s_GetSpeedUnit(self, this, *_): self.aps(this); return 0xABCDEF00
     def s_GetDistanceLongUnit(self, this, *_): self.aps(this); return 0xABCDEF01
     def s_GetTempUnit(self, this, *_): self.aps(this); return 0xABCDEF00
-    def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCD0000 | self.o.set_temperature & 0xFFFF    # a short
+    def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCD0000 | self.stored('GetTempDriver', self.o.set_temperature) & 0xFFFF    # a short
+    # its other object, that sets: what is set is kept, or as --set-does says
+    def e_make(self, this, *_): self.wr(this, b'\x5E' * 600); self._editor = this; return this
+    def e_unmake(self, this, *_):
+        if this != self._editor: self.problem('not the object that sets')
+        self._editor = None; return 0
+    def setter(self, short):
+        def put(this, n, *_):
+            if short not in ('SetFanLevelFrontSetting', 'SetTempDriver'): self.problem(f'{short} is not to be called')
+            if this != getattr(self, '_editor', None): self.problem('something is set on another object')
+            if not 0 < n <= (5 if 'Fan' in short else 24): self.problem(f'{short} {n}')
+            print(f'sim: {short} {n} at {self.now():.1f}')
+            if self.o.set_does == 'ends': raise S.GuestExit(5)
+            if self.o.set_does != 'nothing': self.__dict__.setdefault('_stored', {})['G' + short[1:]] = n, self.now()
+            return 0
+        return put
+    def stored(self, short, n):
+        new, t = getattr(self, '_stored', {}).get(short, (n, 0))
+        return n if self.o.set_does == 'undone' and self.now() > t + 3 else new
     def choice(self, short, kind):
         """what the driver has set: 1, or as --choose says; above its byte, or its 16 bits, is rubbish"""
         def get(this, *_):
             self.aps(this)
             if self.o.choice_crash: raise S.GuestExit(5)
             n = next((int(v) for t, k, v in reversed(self.o.choose) if k == short and float(t) <= self.now()), 1)
+            n = self.stored(short, n)
             return 0xABCDEF00 | n if kind == 'E' else 0xABCD0000 | n
         return get
     def s_GetTirePressure(self, this, which, *_): self.aps(this); return 0xABCDEF00 | self.o.fuel[3] + which
@@ -745,6 +765,7 @@ def main():
     ap.add_argument('--choice-crash', action='store_true', help='asking for such a one ends the program')
     ap.add_argument('--services', type=int, default=0, help='what an action of Home Assistant is answered with; 1: not at all')
     ap.add_argument('--set-temperature', type=int, default=-5, metavar='N', help="the driver's, as the library gives it")
+    ap.add_argument('--set-does', choices=('keeps', 'nothing', 'undone', 'ends'), default='keeps', help='what comes of a number that the app sets there: undone after three seconds, or it ends the program')
     ap.add_argument('--settings', action='store_true', help='the unit has AppSettingLib.dll')
     ap.add_argument('--rom', metavar='FILE', help='the list of names that AppSettingLib.dll has in the memory')
     ap.add_argument('--rom-crash', action='store_true', help='looking there ends the program')

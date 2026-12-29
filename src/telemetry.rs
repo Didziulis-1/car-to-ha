@@ -335,6 +335,9 @@ pub fn place_now() -> Option<(f64, f64)> {
     place(&g)
 }
 
+/// In km/h, from the last positions.
+pub fn speed_now() -> Option<f32> { WATCH.0.borrow().motion.speed(now()) }
+
 /// The trip that is under way, or the last one.
 pub fn trip() -> trip::Report { WATCH.0.borrow().trip.report }
 pub fn set_trip(r: trip::Report) { WATCH.0.borrow_mut().trip.report = r }

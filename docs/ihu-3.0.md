@@ -182,6 +182,13 @@ Tried with 0.9.9 in a car, parked:
   ten seconds and the fan is not off.
 * No change in any of the 40 numbers: Start/Stop off and on, the interior light, the front passenger's seat heating. `air_conditioning` stayed 1 with the climate off, and `auto_climate` always.
 
+## New in 0.9.11
+
+* Two tests that write (`src/trial.rs`), the first of this app: `SetFanLevelFrontSetting` and `SetTempDriver` of `APS_UserDataEditor` in `AppSettingLib.dll`. The object is made, asked to
+  set one number, and unmade. `VehicleFunction.exe` uses the same functions; for the temperature nothing was found there that sends it on to the car, so it may well be only what is stored.
+  Nothing else is set: no command goes to the car's other computers, and the function that seems to store the settings for good (`SetSaveSetgToMemPrmnt`) is not called.
+* The lines `[trial] ...` in the log have the number before, each change of it with the time, and the air from the vents before and after. Untried in a car as yet.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its

@@ -65,6 +65,8 @@ void ihu_x_settings_read(int32_t *out);
  * those that take nothing and return what fits a register. Those that are 0 are passed over. */
 void *ihu_x_settings_function(const char *name);
 void ihu_x_settings_ask(void *const *functions, int32_t n, uint32_t *out);
+/* For src/trial.rs: calls a Set function of APS_UserDataEditor, that takes one byte or short. 1: it was called. */
+int ihu_x_settings_set(void *function, int32_t value);
 
 /* Latest GNSS fix delivered to the callback (QVICIFLocation vtable slot 1): VICTORIA_GNSS_LEN raw bytes,
  * i32 longitude @0 and i32 latitude @4 in thousandths of an arcsecond, then fields not known for sure.

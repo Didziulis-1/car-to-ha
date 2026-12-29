@@ -26,10 +26,11 @@ component RawCell inherits HorizontalLayout {
     Text { horizontal-stretch: 1; text: root.line.value; color: Theme.text; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
 }
 
-// the buttons for Home Assistant, some beside each other
+// buttons, some beside each other
 component Acts inherits Rectangle {
     in property <[Act]> list;
     in property <int> columns;
+    callback tapped(int);
     property <length> gap: 10px;
     property <length> each: 58px;
     property <length> wide: (self.width - (root.columns - 1) * root.gap) / root.columns;
@@ -51,7 +52,7 @@ component Acts inherits Rectangle {
             Text { text: act.name; color: act.how == 1 ? Theme.on-accent : Theme.text; font-size: 17px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
             if act.note != "": Text { text: act.note; color: act.how == 1 ? Theme.on-accent : Theme.dim; font-size: 13px; horizontal-alignment: center; overflow: elide; }
         }
-        touch := TouchArea { clicked => { State.press(i); } }
+        touch := TouchArea { clicked => { root.tapped(i); } }
     }
 }
 
@@ -156,11 +157,11 @@ export component Main inherits Window {
             Readout { label: "Heading"; value: State.heading; }
         }
         Text { text: State.trouble != "" ? State.trouble : State.link; color: Theme.dim; font-size: 14px; horizontal-alignment: center; overflow: elide; }
-        if State.first.length > 0: Acts { list: State.first; columns: State.first.length; }
+        if State.first.length > 0: Acts { list: State.first; columns: State.first.length; tapped(i) => { State.press(i); } }
         Button { text: "Open full screen"; clicked => { root.open-full(); } }
     }
 
-    // full screen: 748x856 pixels. Two parts, closed at first. What does not fit scrolls.
+    // full screen: 748x856 pixels. Three parts, closed at first. What does not fit scrolls.
     if root.full: ScrollView {
         property <length> keyboard: Keys.open ? Keys.height : 0px;
         property <length> bottom: Keys.bottom;
@@ -183,7 +184,7 @@ export component Main inherits Window {
             spacing: 10px;
             alignment: start;
             Text { text: "Car to HA " + root.version; color: Theme.dim; font-size: 13px; font-weight: 500; }
-            if State.buttons.length > 0: Acts { list: State.buttons; columns: 2; }
+            if State.buttons.length > 0: Acts { list: State.buttons; columns: 2; tapped(i) => { State.press(i); } }
             if State.trouble != "": Text { text: State.trouble; color: Theme.text; font-size: 14px; wrap: word-wrap; }
             Section {
                 title: State.ha-title;
@@ -241,6 +242,23 @@ export component Main inherits Window {
                         RawCell { x: 0; width: (parent.width - 24px) / 2; height: 100%; line: pair.left; }
                         RawCell { x: (parent.width + 24px) / 2; width: (parent.width - 24px) / 2; height: 100%; line: pair.right; }
                     }
+                }
+            }
+            Section {
+                title: "Test buttons";
+                note: State.trials-on ? "On: they change a setting of the unit" : "Off";
+                open <=> State.trials-open;
+                if State.trials-open: VerticalLayout {
+                    spacing: 10px;
+                    Text { text: "These try whether the app can change the climate. They set the fan or the driver's temperature a step higher for ten seconds, then back. It is not known what the unit does: the app or the screen may restart, and the value may have to be set by hand. Only while parked."; color: Theme.dim; font-size: 14px; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Switch { checked <=> State.trials-on; }
+                        Text { text: "Show the test buttons"; color: Theme.text; vertical-alignment: center; }
+                    }
+                    if State.trials-on: Acts { list: State.trials; columns: 2; tapped(i) => { State.try-it(i); } }
+                    if State.trials-on && State.trial-note != "": Text { text: State.trial-note; color: Theme.text; font-size: 14px; wrap: word-wrap; }
                 }
             }
         }

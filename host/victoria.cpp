@@ -245,7 +245,7 @@ int ihu_x_victoria_struct(void *object, void *function, uint8_t *out, uint32_t n
 
 uint32_t ihu_x_victoria_number(void *object, void *function) { return ((uint32_t (*)(void *))function)(object); }
 
-/* ---- AppSettingLib.dll: what the driver has set, and the fuel used. Only its Get functions are called. ----
+/* ---- AppSettingLib.dll: what the driver has set, and the fuel used. Only its Get functions are called, but for the tests of src/trial.rs. ----
  * That these are worth asking for is a finding of nis057489's Volvo Remote Access; the names are those the library exports. */
 static void (*g_set_make)(void *), (*g_set_unmake)(void *);
 static int (*g_set_get[7])(void *);
@@ -318,6 +318,20 @@ void ihu_x_settings_ask(void *const *functions, int32_t n, uint32_t *out)
     g_set_make(g_room);
     for (int i = 0; i < n; i++) if (functions[i]) out[i] = ((uint32_t (*)(void *))functions[i])(g_room);
     g_set_unmake(g_room);
+}
+
+/* The only one that changes anything: see src/trial.rs. The object that has the Set functions is another one than that with the Get. */
+int ihu_x_settings_set(void *function, int32_t value)
+{
+    if (!g_set_dll || !function) return 0;
+    void (*make)(void *) = (void (*)(void *))proc(g_set_dll, "??0APS_UserDataEditor@@QAA@XZ");
+    void (*unmake)(void *) = (void (*)(void *))proc(g_set_dll, "??1APS_UserDataEditor@@UAA@XZ");
+    if (!make || !unmake) return 0;
+    memset(g_room, 0, ROOM);
+    make(g_room);
+    ((void (*)(void *, int32_t))function)(g_room, value);
+    unmake(g_room);
+    return 1;
 }
 
 uint32_t ihu_x_victoria_gnss(uint8_t *gnss)
