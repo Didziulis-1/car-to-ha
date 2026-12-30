@@ -41,6 +41,8 @@ pub struct Trip { pub report: Report, from: Option<At>, rest: Option<At>, seen: 
 impl Trip {
     pub const fn new() -> Trip { Trip { report: Report { metres: 0.0, seconds: 0.0, moved: 0, parked: 0 }, from: None, rest: None, seen: 0, moved: 0 } }
 
+    pub fn under_way(&self) -> bool { self.from.is_some() }
+
     /// A new position at this tick, with its Unix time and the speed. True: the car has just been found to stand.
     pub fn fix(&mut self, ms: u32, utc: u32, lat: f64, lon: f64, kmh: Option<f32>) -> bool {
         if utc == 0 { return false }

@@ -90,6 +90,10 @@ pub struct Telemetry {
     pub raw_car: Option<[u8; 40]>,
     pub raw_extra: Option<[u8; 14]>,
     pub raw_gnss: Option<[u8; 24]>,
+    /// src/oil.rs
+    pub oil: Option<crate::oil::Oil>,
+    /// src/probe.rs
+    pub unit: crate::probe::Values,
     /// src/settings.rs
     pub settings: Option<crate::settings::Values>,
     /// src/choices.rs
@@ -200,12 +204,13 @@ pub fn sample() -> Telemetry {
     }
 }
 
-struct Watch { motion: Motion, trip: Trip, open: [Option<bool>; OPENINGS], averages: [Option<u8>; 2], news: bool, opened: Opened, ignition: Option<bool>, climate: Option<bool>, air_since: u32, seq: u32, looked: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
+struct Watch { motion: Motion, trip: Trip, open: [Option<bool>; OPENINGS], averages: [Option<u8>; 2], news: bool, opened: Opened, ignition: Option<bool>, climate: Option<bool>, air_since: u32, seq: u32, looked: u32, told: u32, car: [u8; 40], extra: [u8; 14], lines: u32 }
 struct Shared(RefCell<Watch>);
 unsafe impl Sync for Shared {} // the GUI thread only
-static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), open: [None; OPENINGS], averages: [None; 2], news: false, opened: [false; OPENINGS + 1], ignition: None, climate: None, air_since: 0, seq: 0, looked: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
+static WATCH: Shared = Shared(RefCell::new(Watch { motion: Motion::new(), trip: Trip::new(), open: [None; OPENINGS], averages: [None; 2], news: false, opened: [false; OPENINGS + 1], ignition: None, climate: None, air_since: 0, seq: 0, looked: 0, told: 0, car: [0; 40], extra: [0; 14], lines: 0 }));
 /// About a megabyte of log. It is for finding out what the bytes mean, not for ever.
 const MOST_LINES: u32 = 6000;
+const TELL_MS: u32 = 10_000;
 
 fn place(g: &[u8; 24]) -> Option<(f64, f64)> {
     let (lon, lat) = (i32le(&g[0..4]) as f64 / PER_DEGREE, i32le(&g[4..8]) as f64 / PER_DEGREE);
@@ -249,7 +254,10 @@ pub fn watch() -> Option<String> {
     }
     if let Some((which, kmh)) = average(&car).filter(|_| has_car) { w.averages[which] = Some(kmh) }
     let changed = car != w.car || extra != w.extra;
-    if !(moved || changed) || w.lines >= MOST_LINES { return None }
+    // a position alone comes once a second: it is told now and then, to see that there are any
+    let due = moved && (w.told == 0 || t.wrapping_sub(w.told) >= TELL_MS);
+    if !(due || changed) || w.lines >= MOST_LINES { return None }
+    if moved { w.told = t.max(1) }
     w.lines += 1;
     // the average speed and the air change all the time: a line with nothing else is for the stick only (src/journal.rs)
     let (mut c, mut e) = (car, extra);
@@ -335,6 +343,19 @@ pub fn place_now() -> Option<(f64, f64)> {
     place(&g)
 }
 
+/// The Unix time that came with the last position; 0: none.
+pub fn time_now() -> u32 {
+    let mut g = [0u8; 24];
+    if source() != Source::Car || unsafe { ihu_x_victoria_gnss(g.as_mut_ptr()) } == 0 { return 0 }
+    trip::utc(&g[14..20])
+}
+/// For how many seconds the car has been standing at that time, also over a start of the app. None: it moves, or it is not known.
+pub fn stood(utc: u32) -> Option<u32> {
+    let w = WATCH.0.borrow();
+    if utc == 0 || w.trip.under_way() || w.trip.report.parked == 0 || w.motion.speed(now()).is_some_and(|v| v >= 3.0) { return None }
+    utc.checked_sub(w.trip.report.parked)
+}
+
 /// In km/h, from the last positions.
 pub fn speed_now() -> Option<f32> { WATCH.0.borrow().motion.speed(now()) }
 
@@ -372,6 +393,8 @@ fn sample_live() -> Telemetry {
     if unsafe { ihu_x_victoria_car_signal(car.as_mut_ptr()) } == 1 { t.raw_car = Some(car); t.range_km = range(&car); t.day = day(&car) }
     let mut extra = [0u8; 14];
     if unsafe { ihu_x_victoria_car_extra(extra.as_mut_ptr()) } == 1 { t.raw_extra = Some(extra); t.ignition = ignition(&extra); t.climate = climate(&extra); t.vent_air = vent_air(&extra).filter(|_| air_known()); t.open = openings(&extra); t.door = t.open[0] }
+    t.oil = crate::oil::value();
+    t.unit = crate::probe::values();
     t.settings = crate::settings::values();
     t.choices = crate::choices::values();
     if crate::choices::fan(&t.choices) == Some(0) { t.vent_air = None } // told some seconds before byte 12

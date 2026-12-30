@@ -1,166 +1,144 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! For finding out what else the car gives. The names of all functions of its library go to a file, which is copied to the
-//! USB stick. Those that only read something of the car (`wanted`) are called, and what they give is logged when it changes.
+//! The rest of what AppSettingLib.dll keeps and gives as a number: what else is set, for the car, the navigation, the radio and the
+//! sound, and how the car is equipped. Only its Get functions are called. What the numbers mean is not known. They go to Home Assistant
+//! and to the log, not on the screen. Left out are those that would tell who somebody is: names, accounts, the VIN.
 //!
-//! What they are on a 3.0 is not known beforehand, so any of them may end the app or hold it. Hence they are called only
-//! once everything else has gone well, and not any more after two starts at which that did not go well.
+//! They come after src/choices.rs has gone well, and each of the two has its own count of the starts that went wrong.
 
-use alloc::{collections::BTreeMap, format, string::String, vec, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::cell::RefCell;
-use core::ffi::c_void;
 
-use crate::{telemetry::{hex, now, source, Source}, unit};
+use crate::{choices, telemetry::now, unit};
 
 extern "C" {
-    fn ihu_x_victoria_file(bytes: *mut u8, n: u32) -> i32;
-    fn ihu_x_victoria_object(get_instance: *const u16, initialize: *const u16) -> *mut c_void;
-    fn ihu_x_victoria_function(name: *const u16) -> *mut c_void;
-    fn ihu_x_victoria_struct(object: *mut c_void, function: *mut c_void, out: *mut u8, n: u32) -> i32;
-    fn ihu_x_victoria_number(object: *mut c_void, function: *mut c_void) -> u32;
+    fn ihu_x_settings_find(name: *const u8) -> *mut core::ffi::c_void;
+    fn ihu_x_settings_ask(functions: *const *mut core::ffi::c_void, n: i32, out: *mut u32);
+    fn ihu_x_system_ask(functions: *const *mut core::ffi::c_void, n: i32, out: *mut u32) -> i32;
 }
 
-const BEGIN_MS: u32 = 12_000;
-const WELL_MS: u32 = 8000;
-const TRIES: &str = "more-tries.txt";
-const MOST_LINES: u32 = 3000;
-const LONGEST: usize = 256;
+/// As the library names them, without the "Get". Behind the colon is what it gives, if not a byte: F 16 bits, N yes or no, H 32 bits.
+const SETTINGS: &str = "ACCCurveSpeedAdaptationMode ACCCurveSpeedAdaptationSetting ACCSpeedLimitAdaptationSetting AccTimeGapRestrictedSettings ActiveHighBeamSetting \
+    AdditionalDownloadMessageHeader AlertNotificationSound AudibleLockingFeedbackSetting AudioDefaultLanguage AutoLightTransitionSetting AutoRearWipingSettings \
+    AutoUpdateFavoriteRegion AutomaticActivation:N AutomaticTrailerLampCheckSetting AuxiliaryHighBeamSettings AvoidCarTrainStatus AvoidCongestionChargingZoneStatus \
+    AvoidCountryBorderStatus AvoidFerryStatus AvoidMotorwaysStatus AvoidTollRoadsStatus AvoidTunnelStatus BTAMuteStatus BendingLightSetting BufferSize ClockFormat \
+    CollisionAvoidanceSensitivityLevelSettings CorneringLampSetting CurveSpeedWarningActivationSettings CurveSpeedWarningSensitivitySettings \
+    CurveSpeedWarningSoundSettings CurveWarning CustomisedAudioStatus DLAndDLPlusStatus DLNAFunctionStatus DMROperationStatus DSRCUplink DateFormatW DefaultRouteType \
+    DistanceAlertSettings DistanceShortUnit DriverDisplayBackGroundSettings DriverDisplaySkinSettings DriverImpairmentMonitorActivationSettings \
+    DriverImpairmentMonitorExtraStimuliSettings DriverImpairmentMonitorRestStopGuideSettings EPBAutoApplySetting EPBEngineStallApplySetting ESCSportModeSettings \
+    ETCInterruptionDisplay ETCVoiceGuidance ETCWarningMessageDisplay ETCWarningVoiceMessage ExteriorAndInteriorMirrorAutoDimmingSettings ExteriorMirrorFoldingLeftSetting \
+    ExteriorMirrorFoldingRightSetting ExteriorMirrorTiltingSetting Favorites Friends GracenoteDatabaseLookupStatus GracenoteOnlineDatabaseLookupStatus HeaterSyncSetting \
+    InterruptOfVICSGraphicMessage InterruptOfVICSTextMessage JPTraffic LandmarkGuidance LaneDepartureWarningFunctionStatusSettings LaneDepartureWarningModeStatusSettings \
+    LaneKeepingAidFunctionStatusSettings LaneKeepingAidModeStatusSettings LaneKeepingAidWarningModeSettings Language LevellingControlSetting LocaleCharcodeType \
+    MTPLastSource:H MapAvailable MapDimension MapHeading MapMarket MapMode MergingPointGuidance MessageHeaderInformation MessageSignalStatusSetting MusicAlert NightMode \
+    NotificationCSD NotificationDIM PMDataSharing PMSubSwitchAPPS POIAlongRouteAutomatically PSNFreezeSetting ParrotModeInformation:N PointOfInterest PressureUnit \
+    RadioiTunesTagging RailroadCrossingGuidance RainSensorMemorySettings RearViewAutomaticActivation:N RerouteWhenTraffic RestrictedProfileStatus RingSignal \
+    RoadFrictionInformationActivationSettings RoadFrictionInformationWarningSoundSettings RouteLearningStatus RouteOulineDetailLevel RunningBoardIlluminationSetting \
+    Safetycameras SelectCategoryDisplay:F SelectCategorySymbolCode:F ShowAlternativeRoutes ShowArrivalTimeAs ShowCongestionInfo ShowFreeFlowInfo ShowPositionAs \
+    ShowRadioText ShowTrafficEventsStatus ShowTrafficFlowStatus ShowUrbanHighwayMap ShowVICSTrafficEvents SiriusiTunesTagging SkinSelectedItem SlideShowStatus \
+    SortChannelList SortServicesStatus SortationOfLivingband SpeedAlertFiveForRestrictedSettings:F SpeedAlertFourForRestrictedSettings:F \
+    SpeedAlertOneForRestrictedSettings:F SpeedAlertSixForRestrictedSettings:F SpeedAlertThreeForRestrictedSettings:F SpeedAlertTwoForRestrictedSettings:F \
+    SpeedCameraAudioWarningSettings SpeedCameraInformationSettings SpeedLimitRestrictedSettings SportsAlert StatusOfParking SubtitleDefaultLanguage SubtitleDefaultStatus \
+    TSISpeedAlertSettings TTSGenderType TTSSpeechRate TowbarGuideline:N TrafficHistoryPattern TrafficJump TrafficSignInformationSettings TrajectoryGuideline:N \
+    TripleTurnSignalSetting USBLastSource:H UpdateFlag UseRTTI VICSMessageAutoReadOut VICSTrafficArrowIconDisplay VICSVoiceGuidance VisibleLockingFeedbackSetting \
+    VisibleUnlockingFeedbackSetting VoiceFeedback VoiceGuidance VoiceGuidanceLevel VolumeLimitRestrictedSettings VolumeUnit Weather";
+const EQUIPMENT: &str = "SelectiveCatalyticReduction ActiveHighBeam ActiveNoiseControl ActiveSuspension AdjustableSpeedLimiter AirQualitySystem AirSuspension Alcolock AudibleLockingFeedback \
+    AutomaticLockingBySpeed AuxiliaryLights BendingLightHeadlamp BlindSpotInformationSystem CenterConsoleSwitchModule CentralLockType ChassisType CollisionMitigWarnRear \
+    CollisionMitigationSupportFront CombinedInstrument ConnectNavigationMode ConnectedServiceBooking Connectivity CorneringLight CruiseControl CurveSpeedSupport \
+    CushionExtension DSRCUnit DigitalRadioReceiver DistanceAlert DriveMode DriverImpairmentMonitor DualMediaVICSAntenna EasyIngressEgress ElectricDriveline \
+    ElectronicHorizon Engine EngineStartStop ExteriorLightLogic ExteriorSoundOnOffStatus ForeignComponentDetection FrequencyBandStep FrontSeatVentilation Fuel \
+    FuelOperatedAdditionalHeater FuelTankVolume Gearbox GearboxType GlobalNavigationSATSystem HeadUpDisplay HeadrestSecondRowFolding HeadrestsFront HeatedFrontSeats \
+    HeatedRearSeat HeatedSteeringWheel HeatedWindscreen HeaterType HillDescentControl HvacRear HvacVariants IHULevel InclinationSensor IndirectTPMSSystem \
+    InteriorIllumination InteriorMotionSensor IonicInternalAirCleaner KeylessEntry LaneKeepingAid LanguageRegion LumbarSupport MarketTelephoneNetwork MassageFrontSeat \
+    MaxVehicleSpeedLimitation MediaPlayer Messaging MicrophoneSetup MirrorLink NightVision OwnersManual ParkingAssistance ParkingCamera ParkingClimateLevel PassiveArming \
+    PolestarLevel PowerAdjustableSideSuport PowerFoldAndRiseThirdRow PowerSeats PowerSteeringPersonalisation PreClean PrivateLockingLuggageComp PropulsionType \
+    PtcInFrontHvac RadioAmpAndSpeakerSystem RearSeatEntertainment RearSeatVentilation RearViewMirrorType RearViewMirrorsOuter RearWindowWiper RegionIfDvd \
+    RemoteControlOfPassengerSeatFunctions RemoteMonitoringSystem RestrictedKeyFunction RoadAndTrafficInfo RoadDepartPreventionFunction RoadFrictionInformation \
+    RoadSignInformation RoofHatch RunningboardAccessories ScreenThemesOrSkins Seats ShiftByWire SimCardForConnectivity Speech SpeechLanguage SteeringWheelPosition \
+    Subwoofer SunCurtainRearWindow SystemLanguage TPMSMenuFunctionInIHU TelematicModule TouristLight TrafficJamAssist TrailerModuleAftermarket TrailerStabilityAssist \
+    TransmissionDriveline TripComputerAndStatistics TvTuner TwoStepUnlocking TyrePressureMonitoringSystem TyreRollingCircumference UnitSettings VehicleType VideoAllowed \
+    VisibleLockingUnlocking WLANWorkshopMode WiFiFrequencyBand WiFiFunctionalityControl WirelessPhoneCharger";
 
-fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
+struct Kind { what: &'static str, names: &'static str, class: &'static str, tries: &'static str, every: u32 }
+const KINDS: [Kind; 2] = [
+    Kind { what: "settings", names: SETTINGS, class: "APS_UserDataSetting", tries: "more-tries.txt", every: 60_000 },
+    Kind { what: "equipment", names: EQUIPMENT, class: "APS_SharedMemoryCarConfigGetter", tries: "equipment-tries.txt", every: u32::MAX }, // it does not change
+];
+const AFTER_MS: u32 = 5000;
+const WELL_MS: u32 = 5000;
 
-/// The names in a library file's export table, or None if it is not as expected.
-pub fn exports(f: &[u8]) -> Option<Vec<&str>> {
-    let u16at = |at: usize| Some(u16::from_le_bytes(f.get(at..at.checked_add(2)?)?.try_into().ok()?) as usize);
-    let u32at = |at: usize| Some(u32::from_le_bytes(f.get(at..at.checked_add(4)?)?.try_into().ok()?) as usize);
-    let pe = u32at(0x3C)?;
-    if f.get(..2)? != b"MZ" || f.get(pe..pe.checked_add(4)?)? != b"PE\0\0" { return None }
-    let (sections, table) = (u16at(pe + 6)?, pe + 24 + u16at(pe + 20)?);
-    let place = |rva: usize| (0..sections).find_map(|i| {
-        let s = table + 40 * i;
-        let (start, size, raw) = (u32at(s + 12)?, u32at(s + 16)?, u32at(s + 20)?);
-        (rva >= start && rva - start < size).then(|| raw.checked_add(rva - start))?
-    });
-    let dir = place(u32at(pe + 24 + 96)?)?;
-    let (n, names) = (u32at(dir + 24)?, place(u32at(dir + 32)?)?);
-    if n > 20_000 { return None }
-    (0..n).map(|i| {
-        let s = f.get(place(u32at(names + 4 * i)?)?..)?;
-        core::str::from_utf8(&s[..s.iter().take(1000).position(|b| *b == 0)?]).ok()
-    }).collect()
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Gives { Struct, Number(u32) }
-
-/// Only a function that is called Get..., belongs to a class of the car's own data, takes nothing, and gives a number or a
-/// struct of the car's. Not one that asks for, sets or releases anything, and none that gives text.
-fn wanted(name: &str) -> Option<(&str, Gives)> {
-    let (who, how) = name.strip_prefix('?')?.split_once("@@")?;
-    let (function, class) = who.split_once('@')?;
-    if !function.starts_with("Get") || !class.starts_with("QVICIFCar") || class.contains(['@', '?']) { return None }
-    if class == "QVICIFCarSignal" && ["GetInfo", "GetInfoExtension"].contains(&function) { return None } // src/telemetry.rs has them
-    if function == "GetDriverDistraction" { return None } // two numbers that go up and down all the time: it filled a third of the log
-    let what = how.strip_prefix("QBA").or(how.strip_prefix("QAA"))?.strip_suffix("XZ")?;
-    let gives = match what {
-        "_N" | "C" | "D" | "E" => Gives::Number(0xFF),
-        "F" | "G" => Gives::Number(0xFFFF),
-        "H" | "I" | "J" | "K" | "M" => Gives::Number(!0),
-        _ if what.starts_with("?AW4") && what.ends_with('@') => Gives::Number(!0),
-        _ if what.starts_with("?AUQVICIF_Car") && what.ends_with('@') && !what.contains("String") => Gives::Struct,
-        _ => return None,
-    };
-    Some((class, gives))
-}
-
-struct Reader { label: String, object: *mut c_void, function: *mut c_void, gives: Gives, last: Option<Vec<u8>> }
-struct More { state: u8, began: u32, looked: u32, lines: u32, next: usize, readers: Vec<Reader> }
-struct Shared(RefCell<More>);
+struct One { stage: u8, began: u32, looked: u32, functions: Vec<*mut core::ffi::c_void>, json: String, lines: u32 }
+struct Shared(RefCell<(u32, [One; 2])>);
 unsafe impl Sync for Shared {} // the GUI thread only
-static MORE: Shared = Shared(RefCell::new(More { state: 0, began: 0, looked: 0, lines: 0, next: 0, readers: Vec::new() }));
+const NONE: One = One { stage: 0, began: 0, looked: 0, functions: Vec::new(), json: String::new(), lines: 0 };
+static STATE: Shared = Shared(RefCell::new((0, [NONE; 2])));
 
-fn find(log: &dyn Fn(&str)) -> Vec<Reader> {
-    let size = unsafe { ihu_x_victoria_file(core::ptr::null_mut(), 0) };
-    if !(1..=16 << 20).contains(&size) { log(&format!("[more] the library's file cannot be read: {size}")); return Vec::new() }
-    let mut file = vec![0u8; size as usize];
-    if unsafe { ihu_x_victoria_file(file.as_mut_ptr(), size as u32) } != size { log("[more] the library's file was not read whole"); return Vec::new() }
-    let Some(names) = exports(&file) else { log("[more] the library's file has no list of names"); return Vec::new() };
-    unit::write("car-names.txt", names.join("\r\n").as_bytes());
-    let mut objects: BTreeMap<&str, *mut c_void> = BTreeMap::new();
-    let mut readers = Vec::new();
-    for name in &names {
-        let Some((class, gives)) = wanted(name) else { continue };
-        let object = *objects.entry(class).or_insert_with(|| {
-            let (get, init) = (format!("?GetInstance@{class}@@SAPAV1@XZ"), format!("?Initialize@{class}@@QAAXXZ"));
-            if !names.contains(&get.as_str()) || !names.contains(&init.as_str()) { return core::ptr::null_mut() }
-            log(&format!("[more] starts {class}"));
-            unsafe { ihu_x_victoria_object(wide(&get).as_ptr(), wide(&init).as_ptr()) }
-        });
-        let function = unsafe { ihu_x_victoria_function(wide(name).as_ptr()) };
-        if object.is_null() || function.is_null() { log(&format!("[more] cannot use {name}")); continue }
-        readers.push(Reader { label: name[1..].split("@@").next().unwrap_or(name).into(), object, function, gives, last: None });
+/// "name":number, with a comma between them; empty: none yet. 0 is what else is set, 1 the equipment.
+pub fn json(which: usize) -> String { STATE.0.borrow().1[which].json.clone() }
+
+fn parts(name: &str) -> (&str, char) { name.split_once(':').map_or((name, 'E'), |(n, t)| (n, t.chars().next().unwrap_or('E'))) }
+/// "RainSensorMemorySettings" is rain_sensor_memory_settings.
+fn key(name: &str) -> String {
+    let b = name.as_bytes();
+    let mut s = String::new();
+    for (i, c) in b.iter().enumerate() {
+        let new = c.is_ascii_uppercase() && i > 0 && (!b[i - 1].is_ascii_uppercase() || b.get(i + 1).is_some_and(u8::is_ascii_lowercase));
+        if new && b[i - 1] != b'_' { s.push('_') }
+        s.push(c.to_ascii_lowercase() as char);
     }
-    log(&format!("[more] {} names, {} to read", names.len(), readers.len()));
-    readers
+    s
 }
-
-/// What they gave last, without the "Get" and the class.
-pub fn values() -> Vec<(String, Vec<u8>)> {
-    let name = |label: &str| label.split('@').next().unwrap_or(label).trim_start_matches("Get").into();
-    MORE.0.borrow().readers.iter().filter_map(|r| Some((name(&r.label), r.last.clone()?))).collect()
-}
-
-/// It has gone well, or is left out.
-pub fn done() -> bool { MORE.0.borrow().state >= 2 }
+/// What comes above the byte, or the 16 bits, is rubbish.
+fn number(raw: u32, kind: char) -> i32 { match kind { 'H' => raw as i32, 'F' => raw as i16 as i32, _ => (raw & 0xFF) as i32 } }
 
 /// Call on every beat.
-pub fn beat(started: u32, log: &dyn Fn(&str)) {
-    if source() != Source::Car { return }
-    let mut m = MORE.0.borrow_mut();
+pub fn beat(log: &dyn Fn(&str)) {
+    if !choices::well() { return }
+    let (since, all) = &mut *STATE.0.borrow_mut();
     let t = now();
-    match m.state {
-        0 if t.wrapping_sub(started) >= BEGIN_MS => {
-            // the file: this version, and how often it has begun without it having gone well
+    if *since == 0 { *since = t.max(1) }
+    for i in 0..KINDS.len() {
+        // one after the other, so that the log tells which one it was, should the app end
+        if i > 0 && all[i - 1].stage < 2 { return }
+        let (k, s) = (&KINDS[i], &mut all[i]);
+        if s.stage == 0 {
+            if t.wrapping_sub(*since) < AFTER_MS { return }
             let version = env!("CARGO_PKG_VERSION");
-            let tries = [2, 1].into_iter().find(|n| unit::read(TRIES).is_some_and(|b| b == format!("{version} {n}").as_bytes())).unwrap_or(0);
-            if tries == 2 {
-                log("[more] left out: it did not go well twice");
-                m.state = 3;
-                return;
-            }
-            unit::write(TRIES, format!("{version} {}", tries + 1).as_bytes());
-            m.state = 1;
-            m.readers = find(log);
-            m.began = now();
+            let tries = [2, 1].into_iter().find(|n| unit::read(k.tries).is_some_and(|b| b == format!("{version} {n}").as_bytes())).unwrap_or(0);
+            s.stage = 3;
+            if tries == 2 { log(&format!("[more] {}: left out, it did not go well twice", k.what)); continue }
+            unit::write(k.tries, format!("{version} {}", tries + 1).as_bytes());
+            log(&format!("[more] {}: asks", k.what)); // the last line, should it end the app
+            s.functions = k.names.split_ascii_whitespace().map(|n| {
+                let (n, kind) = parts(n);
+                // one of them has lost its t in the library itself
+                let get = if n.starts_with("Selective") { "Ge" } else { "Get" };
+                let name = format!("?{get}{n}@{}@@QAA{}XZ\0", k.class, match kind { 'N' => "_N", 'F' => "F", 'H' => "H", _ => "E" });
+                unsafe { ihu_x_settings_find(name.as_ptr()) }
+            }).collect();
+            let has = s.functions.iter().filter(|f| !f.is_null()).count();
+            log(&format!("[more] {}: the unit has {has} of {}", k.what, s.functions.len()));
+            if has == 0 { unit::write(k.tries, b"none"); continue }
+            (s.stage, s.began, s.looked) = (1, t, 0);
         }
-        1 if m.next >= m.readers.len() && t.wrapping_sub(m.began) >= WELL_MS => {
-            unit::write(TRIES, b"well");
-            log("[more] goes well");
-            m.state = 2;
+        if s.stage == 1 && !s.json.is_empty() && t.wrapping_sub(s.began) >= WELL_MS {
+            unit::write(k.tries, b"well");
+            log(&format!("[more] {}: goes well", k.what));
+            s.stage = 2;
         }
-        _ => {}
+        if s.stage == 3 || s.looked != 0 && (k.every == u32::MAX || t.wrapping_sub(s.looked) < k.every) { continue }
+        s.looked = t.max(1);
+        let mut out = alloc::vec![0u32; s.functions.len()];
+        let n = out.len() as i32;
+        if i == 0 { unsafe { ihu_x_settings_ask(s.functions.as_ptr(), n, out.as_mut_ptr()) } }
+        else if unsafe { ihu_x_system_ask(s.functions.as_ptr(), n, out.as_mut_ptr()) } != 1 { log("[more] this unit does not have what it needs"); unit::write(k.tries, b"none"); s.stage = 3; continue }
+        let all: Vec<String> = k.names.split_ascii_whitespace().zip(&out).zip(&s.functions).filter(|(_, f)| !f.is_null())
+            .map(|((n, raw), _)| { let (n, kind) = parts(n); format!("\"{}\":{}", key(n), number(*raw, kind)) }).collect();
+        if s.lines < 200 {
+            // the first time all of them, and then what is another one
+            let old: Vec<&str> = s.json.split(',').collect();
+            let changed: Vec<&str> = all.iter().map(String::as_str).enumerate().filter(|(j, a)| old.get(*j) != Some(a)).map(|(_, a)| a).collect();
+            for some in changed.chunks(12) { s.lines += 1; log(&format!("[more] {}: {}", k.what, some.join(" "))) }
+        }
+        s.json = all.join(",");
     }
-    // one of them on a beat, and each about once a second
-    if !(1..=2).contains(&m.state) || m.readers.is_empty() || m.lines >= MOST_LINES { return }
-    if m.next >= m.readers.len() {
-        if t.wrapping_sub(m.looked) < 1000 { return }
-        m.next = 0;
-    }
-    if m.next == 0 { m.looked = t }
-    let i = m.next;
-    m.next += 1;
-    let r = &mut m.readers[i];
-    if r.last.is_none() { log(&format!("[more] asks {}", r.label)) } // the last line, should it end the app
-    let value = match r.gives {
-        Gives::Number(mask) => (unsafe { ihu_x_victoria_number(r.object, r.function) } & mask).to_le_bytes().to_vec(),
-        Gives::Struct => {
-            let mut b = vec![0u8; LONGEST];
-            let n = unsafe { ihu_x_victoria_struct(r.object, r.function, b.as_mut_ptr(), LONGEST as u32) };
-            b.truncate(n.clamp(0, LONGEST as i32) as usize);
-            b
-        }
-    };
-    if r.last.as_ref() == Some(&value) { return }
-    log(&format!("[more] {}={}", r.label, hex(&value)));
-    r.last = Some(value);
-    m.lines += 1;
-    if m.lines == MOST_LINES { log("[more] and no more of these") }
 }

@@ -79,15 +79,6 @@ scripts (`turn_on`), buttons (`press`) and automations (`trigger`). With `ask`, 
 - The file replaces all buttons: put it on the stick with all the lines you want, the server and the token too. With no `button` line in it, the buttons are gone.
 - They work also while **Publish to Home Assistant** is off.
 
-## Test buttons
-
-At the end of the full screen, closed and off at each start. They try whether the app can change the climate: the fan one level higher, or the driver's temperature half a degree, for ten
-seconds, and then back. **It is not known yet what a car does with it**: perhaps only a stored number changes. The app or the unit's screen may restart, and the value may have to be set
-by hand afterwards. If you do not want to try this, leave them off: then nothing in the car is ever set.
-
-They work only while the car stands with the ignition on, about a minute after the start, and need a second tap. Home Assistant cannot press them. If the car drives off, the value is set
-back at once. If the car or you have changed it meanwhile, it is left as it is. A test during which the app ended is not offered again by the same version, and shows what the value was.
-
 ## Dashboard
 
 ![the dashboard in Home Assistant](docs/screenshot-dashboard.png)
@@ -118,7 +109,6 @@ Good to know:
 - After the restart the cards are empty until the car sends again. Trips and kilometres are counted from then on, not from before.
 - *Custom element doesn't exist*: a card from step 1 is missing, or the browser still has the old page. Reload it with Ctrl+F5.
 - A trip is written into the calendar half an hour after its end.
-- Which wheel is tyre 1, 2, 3 or 4 is not known yet, so they stand in a row.
 - Both files expect the entity prefix `volvo`, so leave it as it is in the app.
 
 ## If it does not work
@@ -155,11 +145,31 @@ Over the internet the connection is `https`, and the server's certificate is che
   `which` has the names of those that are open; number 1 is the driver's, 2 the front passenger's, 3 behind the driver, 4 behind the passenger. And two average
   speeds of the car's own: of this trip, TA (`sensor.volvo_average_speed`), and over a long time, TM (`sensor.volvo_average_speed_long`).
 - Also sends the temperature that is set on the driver's side (`sensor.volvo_driver_temperature`, or `LO` and `HI`), and as a test whether the ignition is on
-  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how warm the air from the vents is (`sensor.volvo_vent_air`, only while the climate works). These are only read. The app sets nothing in the car, but for the two *Test buttons* above.
+  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how warm the air from the vents is (`sensor.volvo_vent_air`, only while the climate works). These are only read. By itself the app sets nothing in the car; one test button does, see *Rear window heating* below.
 - Also sends the fan (`sensor.volvo_fan`, 0 to 5) and the driver's seat heating (`sensor.volvo_seat_heat_driver`, 0 to 3), both 0 for off, and whether the climate works
   (`binary_sensor.volvo_climate`; it is off too while a door is open for more than about five seconds). There is nothing yet that tells whether the engine runs.
-- Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`; which wheel is which is not known yet) and the fuel use of about the last
+- Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`: front left, front right, rear left, rear right) and the fuel use of about the last
   kilometre (`sensor.volvo_fuel_last_km`, a test), if the unit gives them.
+- Listens for the oil level that the car tells the unit (`sensor.volvo_oil_level`, a test: not tried in a car yet, and it may bring nothing). As Volvo's manual says, it is right only on level
+  ground, when the engine has been off for five minutes, and 30 km after oil was filled in. The attribute `after_a_stop` says whether the car had been standing for five minutes when it
+  came, `stood_min` for how long, and `came` when. The app cannot see whether the ground is level or the engine was off. A reading from after a stop is not replaced by one from the way.
+- Asks the unit for four more things, all tests and not tried in a car yet, handed on as they come: the mileage that the navigation has (`sensor.volvo_nav_mileage`; compare it with
+  the driver display), when one arrives (`sensor.volvo_arrival`, `none` without a route), the power mode (`sensor.volvo_power_mode`: 0, 1 or 3, meaning unknown) and the movement sensor
+  (`sensor.volvo_movement`: yaw, roll and pitch, likely how fast the car turns). The first two need Volvo's navigation. The last two are also kept beside each oil reading.
+- Keeps the last of about 150 other messages that the car tells the unit, if they reach the app (a test, not tried in a car yet): `sensor.volvo_car_messages`, each with its name and its
+  bytes as they came. Of them the odometer (`sensor.volvo_odometer`), the unit's supply voltage (`sensor.volvo_supply_voltage`), the door lock (`sensor.volvo_door_lock`), the gear selector
+  (`sensor.volvo_gear_selector`) and the usage mode (`sensor.volvo_usage_mode`) have sensors of their own. The kilometres and the volts are a guess; the last three are plain numbers,
+  as are the passenger seat, the parking climate and AdBlue (`sensor.volvo_passenger_seat`, `_parking_climate`, `_adblue`). The car's own speed is `sensor.volvo_car_speed`, and the warning that there is
+  little fuel `binary_sensor.volvo_low_fuel`: how many litres there are does not come.
+  Of the climate there are the defrosters (`sensor.volvo_windscreen_defroster`, `binary_sensor.volvo_rear_defroster`, `binary_sensor.volvo_mirror_defroster`) and `sensor.volvo_clean_zone`. `sensor.volvo_drive_mode` is likely the drive mode, as a number from 0 to 7, and `sensor.volvo_esc_sport` ESC Sport.
+  `sensor.volvo_parking_brake` is likely the parking brake, `sensor.volvo_trailer` whether a trailer is connected.
+- **Read battery voltage (test)**, a button under *Car data*: two taps have the unit measure two voltages, once (`sensor.volvo_battery_voltage` and `_2`). Which of them is the battery is not known:
+  compare them with a multimeter. It uses the command of the unit's own diagnosis, and it was not tried in a car yet. Use it only while
+  parked. It does nothing while the car moves, or before a message of the car has come. If the app ends during it, that version does not offer it again.
+- **Rear window heating (test)**, a button below it: two taps switch the heating of the rear window on, and off again after 15 seconds. It shows whether the app can switch anything in the car, and is
+  not tried in a car yet. Only while the car stands. If the app ends during the test, the heating may stay on: switch it off with the car's own button. These two tests are the only things the app sends towards the car.
+- `sensor.volvo_more_settings` and `sensor.volvo_equipment` have 161 more things that are set and 137 about how the car is equipped, as plain numbers whose meaning is mostly not known. Names, accounts
+  and the VIN are left out on purpose.
 - Where the car was while it was offline is sent once there is a connection again, up to an hour of driving: `sensor.volvo_gps_late`, whose state is the time
   at which it was there. It is an entity of its own so that no automation takes an old place for the car arriving. For the whole way on a map, put both
   into a map card. These places are kept in memory only, so they are lost if the unit goes to sleep first.

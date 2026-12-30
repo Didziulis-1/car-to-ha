@@ -3,7 +3,6 @@ import { Button, LineEdit, Switch, ScrollView, Palette } from "std-widgets.slint
 import { Act, Pair, Row, Section, State, Theme } from "theme.slint";
 import { Keyboard, Keys } from "keyboard.slint";
 import "fonts/Inter-Regular.ttf";
-import "fonts/Inter-Medium.ttf";
 import "fonts/Inter-SemiBold.ttf";
 
 export { Act, Keys, Pair, Row, State }
@@ -14,7 +13,7 @@ component Readout inherits VerticalLayout {
     in property <string> value;
     in property <length> value-size: 28px;
     spacing: 2px;
-    Text { text: root.label; color: Theme.dim; font-size: 13px; font-weight: 500; }
+    Text { text: root.label; color: Theme.dim; font-size: 13px; }
     Text { text: root.value; color: Theme.text; font-size: root.value-size; font-weight: 600; overflow: elide; }
 }
 
@@ -63,7 +62,7 @@ component Field inherits VerticalLayout {
     in property <bool> numbers;
     in property <InputType> input-type: InputType.text;
     spacing: 4px;
-    Text { text: root.label; color: Theme.dim; font-size: 13px; font-weight: 500; }
+    Text { text: root.label; color: Theme.dim; font-size: 13px; }
     LineEdit {
         text <=> root.text;
         input-type: root.input-type;
@@ -84,7 +83,7 @@ component Secret inherits Rectangle {
     property <bool> shown;
     VerticalLayout {
         spacing: 4px;
-        title := Text { text: root.label; color: Theme.dim; font-size: 13px; font-weight: 500; }
+        title := Text { text: root.label; color: Theme.dim; font-size: 13px; }
         if !root.shown: field := LineEdit {
             text <=> root.text;
             input-type: InputType.password;
@@ -142,7 +141,7 @@ export component Main inherits Window {
         y: 0;
         height: root.banner;
         Image { x: 20px; y: parent.height - 78px; width: 68px; height: 68px; source: @image-url("../icons/icon.svg"); }
-        Text { x: 105px; y: parent.height - 62px; text: "Car to HA"; color: Theme.text; font-size: 30px; font-weight: 600; }
+        Text { x: 105px; y: parent.height - 62px; text: "Car to HA"; color: Theme.text; font-size: 28px; font-weight: 600; }
     }
     if !root.full: VerticalLayout {
         y: root.banner;
@@ -183,7 +182,7 @@ export component Main inherits Window {
             padding: 12px;
             spacing: 10px;
             alignment: start;
-            Text { text: "Car to HA " + root.version; color: Theme.dim; font-size: 13px; font-weight: 500; }
+            Text { text: "Car to HA " + root.version; color: Theme.dim; font-size: 13px; }
             if State.buttons.length > 0: Acts { list: State.buttons; columns: 2; tapped(i) => { State.press(i); } }
             if State.trouble != "": Text { text: State.trouble; color: Theme.text; font-size: 14px; wrap: word-wrap; }
             Section {
@@ -233,6 +232,10 @@ export component Main inherits Window {
                         Text { text: row.name; color: Theme.dim; font-size: 14px; vertical-alignment: center; }
                         Text { horizontal-stretch: 1; text: row.value; color: Theme.text; font-size: 17px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                     }
+                    if State.tests.length > 0: Rectangle { height: 10px; }
+                    if State.tests.length > 0: Acts { list: State.tests; columns: 1; tapped(i) => { State.try-out(i); } }
+                    if State.tested != "": Rectangle { height: 6px; }
+                    if State.tested != "": Text { text: State.tested; color: Theme.text; font-size: 14px; wrap: word-wrap; }
                     if State.raw.length > 0: Rectangle { height: 14px; }
                     if State.raw.length > 0: Text { text: "Raw, as the car gives it"; color: Theme.text; font-size: 14px; font-weight: 600; }
                     if State.raw.length > 0: Text { text: "What has only a number is not identified yet."; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
@@ -242,23 +245,6 @@ export component Main inherits Window {
                         RawCell { x: 0; width: (parent.width - 24px) / 2; height: 100%; line: pair.left; }
                         RawCell { x: (parent.width + 24px) / 2; width: (parent.width - 24px) / 2; height: 100%; line: pair.right; }
                     }
-                }
-            }
-            Section {
-                title: "Test buttons";
-                note: State.trials-on ? "On: they change a setting of the unit" : "Off";
-                open <=> State.trials-open;
-                if State.trials-open: VerticalLayout {
-                    spacing: 10px;
-                    Text { text: "These try whether the app can change the climate. They set the fan or the driver's temperature a step higher for ten seconds, then back. It is not known what the unit does: the app or the screen may restart, and the value may have to be set by hand. Only while parked."; color: Theme.dim; font-size: 14px; wrap: word-wrap; }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        Switch { checked <=> State.trials-on; }
-                        Text { text: "Show the test buttons"; color: Theme.text; vertical-alignment: center; }
-                    }
-                    if State.trials-on: Acts { list: State.trials; columns: 2; tapped(i) => { State.try-it(i); } }
-                    if State.trials-on && State.trial-note != "": Text { text: State.trial-note; color: Theme.text; font-size: 14px; wrap: word-wrap; }
                 }
             }
         }

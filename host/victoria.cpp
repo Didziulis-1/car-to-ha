@@ -68,7 +68,7 @@ static void gnss_on(void *self,
 static void gnss_other(void *self) { (void)self; }      /* a unit whose callback class has more entries */
 
 /* ---- bound entry points ---- */
-static HANDLE   g_dll;
+static void    *g_vic;                     /* QtVictoriaIF.dll */
 static int      g_ready;                   /* 1 once Victoria is bound and initialized */
 static void    *g_carsignal;               /* QVICIFCarSignal*  */
 static fn_getinfo g_getinfo;
@@ -112,7 +112,7 @@ int ihu_x_victoria_init(void)
     wchar_t wname[32];
     void *dll = LoadLibraryW(widen("QtVictoriaIF.dll", wname, 32));
     if (!dll) { ihu_log(L"[car] QtVictoriaIF.dll: error %u", GetLastError()); return 0; }
-    g_dll = dll;
+    g_vic = dll;
 
     /* --- CarSignal: synchronous, polled via GetInfo/GetInfoExtension --- */
     fn_instance csGetInstance = (fn_instance)proc(dll, "?GetInstance@QVICIFCarSignal@@SAPAV1@XZ");
@@ -174,84 +174,12 @@ int ihu_x_victoria_car_extra(uint8_t *extra)
 
 int ihu_x_victoria_satellites(void) { return g_satellites; }
 
-int ihu_x_victoria_file(uint8_t *bytes, uint32_t n)
-{
-    wchar_t path[260];
-    DWORD got = 0;
-    if (!g_dll || !GetModuleFileNameW(g_dll, path, 260)) return -1;
-    path[259] = 0;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-    if (f == INVALID_HANDLE_VALUE) { ihu_log(L"[more] %s: error %u", path, GetLastError()); return -1; }
-    int size = (int)GetFileSize(f, 0);
-    if (n && (!ReadFile(f, bytes, n, &got, 0) || got != n)) size = -1;
-    CloseHandle(f);
-    return size;
-}
-
-/* For src/find.rs, on a second thread: files of the unit are read as files and never loaded, their code does not run. */
-int ihu_x_file(const uint16_t *path, uint32_t *attributes, uint32_t from, uint8_t *bytes, uint32_t n)
-{
-    DWORD got = 0;
-    *attributes = GetFileAttributesW((LPCWSTR)path);
-    if (*attributes == 0xFFFFFFFF) return -2;
-    HANDLE f = CreateFileW((LPCWSTR)path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
-    if (f == INVALID_HANDLE_VALUE) return -9 - (int)GetLastError();
-    int size = (int)GetFileSize(f, 0);
-    if (n) {
-        if (from) SetFilePointer(f, (LONG)from, 0, FILE_BEGIN);
-        if (!ReadFile(f, bytes, n, &got, 0) || got != n) size = -1;
-    }
-    CloseHandle(f);
-    return size;
-}
-
-int ihu_x_list(const uint16_t *pattern, void (*tell)(void *, const uint16_t *, uint32_t), void *to)
-{
-    WIN32_FIND_DATAW fd;
-    int n = 0;
-    HANDLE h = FindFirstFileW((LPCWSTR)pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) return -1;
-    do { tell(to, (const uint16_t *)fd.cFileName, fd.dwFileAttributes); n++; } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return n;
-}
-
-int ihu_x_victoria_folder(uint16_t *path, uint32_t n)
-{
-    int len = 0;
-    if (!g_dll || !GetModuleFileNameW(g_dll, (wchar_t *)path, n)) return 0;
-    path[n - 1] = 0;
-    for (int i = 0; path[i]; i++) if (path[i] == '\\') len = i + 1;
-    return len;
-}
-
-void *ihu_x_victoria_function(const uint16_t *name) { return g_dll ? GetProcAddressW(g_dll, (LPCWSTR)name) : 0; }
-
-void *ihu_x_victoria_object(const uint16_t *get_instance, const uint16_t *initialize)
-{
-    fn_instance get = (fn_instance)ihu_x_victoria_function(get_instance);
-    fn_init init = (fn_init)ihu_x_victoria_function(initialize);
-    void *o = get && init ? get() : 0;
-    if (o && o != g_carsignal) init(o);                  /* that one is initialized already */
-    return o;
-}
-
-int ihu_x_victoria_struct(void *object, void *function, uint8_t *out, uint32_t n)
-{
-    int len = written(object, (fn_getinfo)function);
-    memcpy(out, g_room, (uint32_t)len < n ? (uint32_t)len : n);
-    return len;
-}
-
-uint32_t ihu_x_victoria_number(void *object, void *function) { return ((uint32_t (*)(void *))function)(object); }
-
-/* ---- AppSettingLib.dll: what the driver has set, and the fuel used. Only its Get functions are called, but for the tests of src/trial.rs. ----
+/* ---- AppSettingLib.dll: what the driver has set, and the fuel used. Only its Get functions are called. ----
  * That these are worth asking for is a finding of nis057489's Volvo Remote Access; the names are those the library exports. */
 static void (*g_set_make)(void *), (*g_set_unmake)(void *);
 static int (*g_set_get[7])(void *);
 static int (*g_set_tyre)(void *, int);
 static void *g_set_dll;
-static void *volatile g_set_code;                       /* a function of it, once it is loaded */
 
 int ihu_x_settings_open(void)
 {
@@ -268,33 +196,7 @@ int ihu_x_settings_open(void)
     g_set_unmake = (void (*)(void *))proc(dll, "??1APS_UserDataSetting@@UAA@XZ");
     for (int i = 0; i < 7; i++) g_set_get[i] = (int (*)(void *))proc(dll, names[i]);
     g_set_tyre = (int (*)(void *, int))proc(dll, "?GetTirePressure@APS_UserDataSetting@@QAAEE@Z");
-    g_set_code = (void *)g_set_make;
     return g_set_make && g_set_unmake;
-}
-
-/* The library is part of the unit's ROM: it cannot be opened as a file, and its headers need not be in the memory. So src/find.rs
- * looks for the names around its code. Both ways of reading say no, instead of failing, where there is nothing. Only this
- * program's own memory, and nothing is written or called. */
-int ihu_x_settings_page(int32_t page, uint8_t *bytes)
-{
-    static BOOL (*read)(HANDLE, const void *, void *, DWORD, DWORD *);
-    static BOOL (*bad)(const void *, uint32_t);
-    static bool looked;
-    if (!g_set_code) return -1;
-    if (!looked) {
-        HANDLE core = LoadLibraryW(L"coredll.dll");
-        read = core ? (BOOL (*)(HANDLE, const void *, void *, DWORD, DWORD *))GetProcAddressW(core, L"ReadProcessMemory") : 0;
-        bad = core ? (BOOL (*)(const void *, uint32_t))GetProcAddressW(core, L"IsBadReadPtr") : 0;
-        looked = true;
-    }
-    int64_t at = (int64_t)((uint32_t)g_set_code & ~4095u) + (int64_t)page * 4096;
-    if (at < 0x10000 || at >= 0x80000000ll) return 0;       /* the program's half */
-    const void *from = (const void *)(uint32_t)at;
-    DWORD got = 0;
-    if (read && read((HANDLE)66 /* GetCurrentProcess() on CE */, from, bytes, 4096, &got) && got == 4096) return 1;
-    if (!bad || bad(from, 4096)) return 0;
-    memcpy(bytes, from, 4096);
-    return 2;
 }
 
 void ihu_x_settings_read(int32_t *out)
@@ -310,6 +212,11 @@ void ihu_x_settings_read(int32_t *out)
 }
 
 void *ihu_x_settings_function(const char *name) { return g_set_dll ? proc(g_set_dll, name) : 0; }
+void *ihu_x_settings_find(const char *name)              /* the same, without a line in the log for each */
+{
+    wchar_t w[160];
+    return g_set_dll ? (void *)GetProcAddressW(g_set_dll, widen(name, w, 160)) : 0;
+}
 
 void ihu_x_settings_ask(void *const *functions, int32_t n, uint32_t *out)
 {
@@ -320,18 +227,306 @@ void ihu_x_settings_ask(void *const *functions, int32_t n, uint32_t *out)
     g_set_unmake(g_room);
 }
 
-/* The only one that changes anything: see src/trial.rs. The object that has the Set functions is another one than that with the Get. */
-int ihu_x_settings_set(void *function, int32_t value)
+/* How the car is equipped: the same for an APS_SystemSetting, whose Get functions are those of a class it is made of. QtVictoriaIF.dll
+ * of a 3.0 makes it and asks it in the same way. */
+int ihu_x_system_ask(void *const *functions, int32_t n, uint32_t *out)
 {
-    if (!g_set_dll || !function) return 0;
-    void (*make)(void *) = (void (*)(void *))proc(g_set_dll, "??0APS_UserDataEditor@@QAA@XZ");
-    void (*unmake)(void *) = (void (*)(void *))proc(g_set_dll, "??1APS_UserDataEditor@@UAA@XZ");
+    if (!g_set_dll) return 0;
+    void (*make)(void *) = (void (*)(void *))proc(g_set_dll, "??0APS_SystemSetting@@QAA@XZ");
+    void (*unmake)(void *) = (void (*)(void *))proc(g_set_dll, "??1APS_SystemSetting@@UAA@XZ");
     if (!make || !unmake) return 0;
     memset(g_room, 0, ROOM);
     make(g_room);
-    ((void (*)(void *, int32_t))function)(g_room, value);
+    for (int i = 0; i < n; i++) if (functions[i]) out[i] = ((uint32_t (*)(void *))functions[i])(g_room);
     unmake(g_room);
     return 1;
+}
+
+/* ---- NDeviceLib.dll: the messages of the car. ----
+ * QtVictoriaIF.dll needs this library itself, so it is loaded already, and it is QtVictoriaIF.dll that has the messages fetched.
+ * The base class NSubCpuEventCallback puts each of its objects on the list of those that are called. It is nothing but a pointer to
+ * its functions, two of them: the destructor, and the one that gets a message. That is how VehicleFunction.exe of a 3.0 uses it.
+ * The object is never destroyed. */
+static uint32_t g_msg_count;
+static int32_t  g_msg_oil = -1;
+static const void *g_msg_vtable[8];
+static uint32_t g_msg_object[64] __attribute__((aligned(8)));
+
+/* The last of each of the messages that src/signals.rs wants: how long it was, and its first eight bytes. */
+struct Signal { uint32_t seq, len; uint8_t bytes[8]; };  /* seq: as g_gnss_seq */
+enum { SIGNALS = 160 };
+static Signal g_signals[SIGNALS];
+static const uint16_t *g_wanted;                         /* in order, the lowest first */
+static int32_t g_wanted_n;
+
+/* The two answers of the voltage test, as g_msg_oil. */
+static int32_t g_volts[2] = { -1, -1 };
+
+/* A byte, and above it a number that is another one each time. */
+static void put(int32_t *where, uint8_t byte)
+{
+    int32_t before = __atomic_load_n(where, __ATOMIC_SEQ_CST);
+    int32_t n = before < 0 ? 0 : ((before >> 8) + 1) & 0x3FFFFF;
+    __atomic_store_n(where, n << 8 | byte, __ATOMIC_SEQ_CST);
+}
+
+static void msg_on(void *self, const uint32_t *event)
+{
+    (void)self;
+    if (!event) return;
+    __atomic_add_fetch(&g_msg_count, 1, __ATOMIC_SEQ_CST);
+    uint32_t number = event[5], len = event[6];           /* at 0x14 and 0x18, and at 0x1C where the bytes are */
+    if (len < 1 || len > 64 || event[7] < 0x10000) return;
+    const uint8_t *bytes = (const uint8_t *)event[7];
+    if (number == 0xAF8B) return put(&g_msg_oil, bytes[0]);
+    if (number == 0xD384) {
+        if (len >= 2 && (bytes[0] == 0x10 || bytes[0] == 0x09)) put(&g_volts[bytes[0] == 0x09], bytes[1]);
+        return;
+    }
+    int from = 0, to = __atomic_load_n(&g_wanted_n, __ATOMIC_SEQ_CST);
+    while (from < to) {
+        int mid = (from + to) / 2;
+        if (g_wanted[mid] < number) from = mid + 1; else to = mid;
+    }
+    if (from >= g_wanted_n || g_wanted[from] != number) return;
+    Signal *g = &g_signals[from];
+    uint32_t s = g->seq;
+    __atomic_store_n(&g->seq, s + 1, __ATOMIC_SEQ_CST);
+    g->len = len;
+    memset(g->bytes, 0, 8);
+    memcpy(g->bytes, bytes, len < 8 ? len : 8);
+    __atomic_store_n(&g->seq, s + 2, __ATOMIC_SEQ_CST);
+}
+
+void ihu_x_messages_want(const uint16_t *numbers, int32_t n)
+{
+    g_wanted = numbers;
+    __atomic_store_n(&g_wanted_n, n < SIGNALS ? n : SIGNALS, __ATOMIC_SEQ_CST);
+}
+
+int32_t ihu_x_messages_signal(int32_t which, uint8_t *bytes)
+{
+    if (which < 0 || which >= SIGNALS) return 0;
+    Signal *g = &g_signals[which];
+    for (int i = 0; i < 5; i++) {
+        uint32_t seq = __atomic_load_n(&g->seq, __ATOMIC_SEQ_CST);
+        if (!seq) return 0;
+        if (!(seq & 1)) {
+            int32_t len = (int32_t)g->len;
+            memcpy(bytes, g->bytes, 8);
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&g->seq, __ATOMIC_SEQ_CST) == seq) return len;
+        }
+        Sleep(0);
+    }
+    return 0;                                            /* the next look will get it */
+}
+
+int ihu_x_messages_listen(void)
+{
+    static bool listens;
+    if (listens) return 1;
+    if (!g_ready) return 0;
+    wchar_t w[32];
+    void *dll = LoadLibraryW(widen("NDeviceLib.dll", w, 32));
+    if (!dll) { ihu_log(L"[oil] NDeviceLib.dll: error %u", GetLastError()); return 0; }
+    void (*make)(void *) = (void (*)(void *))proc(dll, "??0NSubCpuEventCallback@@QAA@XZ");
+    if (!make) return 0;
+    for (int i = 0; i < 8; i++) g_msg_vtable[i] = (const void *)gnss_other;
+    g_msg_vtable[0] = (const void *)gnss_dtor;
+    g_msg_vtable[1] = (const void *)msg_on;
+    make(g_msg_object);
+    g_msg_object[0] = (uint32_t)(uintptr_t)g_msg_vtable;
+    listens = true;
+    return 1;
+}
+
+int32_t ihu_x_messages_oil(uint32_t *count)
+{
+    *count = __atomic_load_n(&g_msg_count, __ATOMIC_SEQ_CST);
+    return __atomic_load_n(&g_msg_oil, __ATOMIC_SEQ_CST);
+}
+
+/* ---- The two tests that send, src/voltage.rs and src/rear.rs: all that this app sends to the car's side of the unit. ----
+ * There is no function here that sends whatever it is given: only the four of the voltage and the two of the rear window can go out. 0 is what the library says if it went.
+ *
+ * The voltage: Diag.exe, the unit's own diagnosis, has the unit's second processor measure with the command D303: which measurement,
+ * and 0 to begin or 1 to end. The answer is the message D384: which one, and tenths of a volt. The same command does other things
+ * with other first bytes, so it is only 10 00, 10 01, 09 00 or 09 01. */
+static int32_t send_one_of_ours(uint32_t number, uint8_t first, uint8_t second, uint32_t n)
+{
+    typedef int (*fn_send)(void *, uint32_t, void *, uint32_t);
+    static uint32_t object[16] __attribute__((aligned(8)));   /* it has 8 bytes */
+    static fn_send real;
+    if (!real) {
+        wchar_t w[32];
+        void *dll = LoadLibraryW(widen("NDeviceLib.dll", w, 32));
+        if (!dll) return -1;
+        void (*make)(void *) = (void (*)(void *))proc(dll, "??0NSubCpuSystem@@QAA@XZ");
+        fn_send f = (fn_send)proc(dll, "?SendCmd@NSubCpuSystem@@QAA?AW4NSUBCPU_SEND_RET@@KPAXK@Z");
+        if (!make || !f) return -1;
+        make(object);
+        real = f;
+    }
+    static uint8_t data[4];
+    data[0] = first;
+    data[1] = second;
+    return real(object, number, data, n) & 0xffff;
+}
+int32_t ihu_x_voltage_send(int32_t which, int32_t end) { return send_one_of_ours(0xD303, which ? 0x09 : 0x10, end ? 1 : 0, 2); }
+/* The heating of the rear window: VehicleFunction.exe of a 3.0 sends A80A with 1 or 0 when the car's button for it is pressed. */
+int32_t ihu_x_rear_window(int32_t on) { return send_one_of_ours(0xA80A, on ? 1 : 0, 0, 1); }
+int32_t ihu_x_voltage_answer(int32_t which) { return __atomic_load_n(&g_volts[which != 0], __ATOMIC_SEQ_CST); }
+
+/* ---- What else QtVictoriaIF.dll can be asked for. ----
+ * Read out of the QtVictoriaIF.dll of a 3.0; which entry of a callback's functions gets what, out of IVIExtension.dll and
+ * qtsensors_victoria.dll too, which use them. A struct is handed over by value: its first three words in r1 to r3, the rest on the
+ * stack. So a function that takes as many words gets it. A thread of the library's own calls them. */
+struct Answer { uint32_t seq, words[UNIT_WORDS]; };      /* seq: as g_gnss_seq */
+static Answer g_answers[4];
+
+static void answered(int what, const uint32_t *words, int n)
+{
+    Answer *a = &g_answers[what];
+    uint32_t s = a->seq;
+    __atomic_store_n(&a->seq, s + 1, __ATOMIC_SEQ_CST);
+    memcpy(a->words, words, n * 4);
+    __atomic_store_n(&a->seq, s + 2, __ATOMIC_SEQ_CST);
+}
+
+uint32_t ihu_x_unit_answer(int32_t what, uint32_t *words)
+{
+    Answer *a = &g_answers[what];
+    for (int i = 0; i < 50; i++) {
+        uint32_t seq = __atomic_load_n(&a->seq, __ATOMIC_SEQ_CST);
+        if (!seq) return 0;
+        if (!(seq & 1)) {
+            memcpy(words, a->words, sizeof a->words);
+            __atomic_thread_fence(__ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&a->seq, __ATOMIC_SEQ_CST) == seq) return seq;
+        }
+        Sleep(1);
+    }
+    return 0;
+}
+
+static void power_on(void *self, uint32_t mode) { (void)self; answered(0, &mode, 1); }
+static void move_on(void *self, uint32_t yaw, uint32_t roll, uint32_t pitch)
+{
+    (void)self;
+    uint32_t w[3] = { yaw, roll, pitch };
+    answered(1, w, 3);
+}
+static void arrival_on(void *self, uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3, uint32_t w4, uint32_t w5, uint32_t w6,
+                       uint32_t w7, uint32_t w8, uint32_t w9, uint32_t w10, uint32_t w11, uint32_t w12, uint32_t w13)
+{
+    (void)self;
+    uint32_t w[14] = { w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13 };
+    answered(2, w, 14);
+}
+
+/* A callback object for `what`, with `on` as its function number `at`. */
+static const void *g_unit_vtables[3][16];
+static GnssCb g_unit_cbs[3];
+static GnssCb *callback(int what, int at, const void *on)
+{
+    for (int i = 0; i < 16; i++) g_unit_vtables[what][i] = (const void *)gnss_other;
+    g_unit_vtables[what][0] = (const void *)gnss_dtor;
+    g_unit_vtables[what][at] = on;
+    g_unit_cbs[what].vptr = g_unit_vtables[what];
+    return &g_unit_cbs[what];
+}
+
+/* The mileage reaches the library, and the library drops it: its own callback has only the place, the direction and the speed. So it
+ * is taken one step before, where the library's receiver, one object in its data, gets the message: the object is given a copy of
+ * its table of functions in which number 5 is nav_on, which passes everything on. This is in the memory of this program alone.
+ * Only for the very library of which this is known: where six of its functions, the table and the function lie is compared first. */
+enum { TABLE = 65, RECEIVER = 0x82C1C, RECEIVER_TABLE = 0x5D844, NAV = 5, NAV_AT = 0x25374 };
+typedef void (*fn_nav)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t);
+static uint32_t g_nav_table[TABLE];
+static fn_nav g_nav_real;
+
+static void nav_on(void *self, uint32_t h0, uint32_t h1, uint32_t h2, uint32_t direction, uint32_t speed, uint32_t mileage,
+                   uint32_t longitude, uint32_t latitude)
+{
+    uint32_t w[3] = { (uint32_t)(int32_t)(int16_t)direction, (uint32_t)(int32_t)(int16_t)speed, mileage };
+    answered(3, w, 3);
+    g_nav_real(self, h0, h1, h2, direction, speed, mileage, longitude, latitude);
+}
+
+static bool take_mileage(void)
+{
+    static const struct { const char *name; uint32_t at; } known[6] = {
+        { "?GetInstance@QVICIFCarStat@@SAPAV1@XZ", 0x15004 }, { "?Initialize@QVICIFCarStat@@QAAXXZ", 0x2D378 },
+        { "?RequestNotificationSetCarStat@QVICIFCarStat@@QBAXW4QVICIF_NOTIFICATION_SET@1@@Z", 0x2D4C4 },
+        { "?RequestPowerModeStatus@QVICIFCarSignal@@QBAXXZ", 0x2FB98 },
+        { "?RequestLocDiagInfo@QVICIFSensor@@QBA_N_N@Z", 0x47174 }, { "?GetInstance@QVICIFSensor@@SAPAV1@XZ", 0x151B4 } };
+    uint32_t base = 0;
+    for (int i = 0; i < 6; i++) {
+        uint32_t p = (uint32_t)(uintptr_t)proc(g_vic, known[i].name);
+        if (!p || (base && p - known[i].at != base)) { ihu_log(L"[unit] another library: no mileage"); return false; }
+        base = p - known[i].at;
+    }
+    uint32_t *object = (uint32_t *)(uintptr_t)(base + RECEIVER);
+    const uint32_t *table = (const uint32_t *)(uintptr_t)(base + RECEIVER_TABLE);
+    if (*object != base + RECEIVER_TABLE || table[NAV] != base + NAV_AT) { ihu_log(L"[unit] another receiver: no mileage"); return false; }
+    memcpy(g_nav_table, table, sizeof g_nav_table);
+    g_nav_real = (fn_nav)(uintptr_t)table[NAV];
+    g_nav_table[NAV] = (uint32_t)(uintptr_t)nav_on;
+    __atomic_store_n(object, (uint32_t)(uintptr_t)g_nav_table, __ATOMIC_SEQ_CST);
+    return true;
+}
+
+static void *made(const char *instance, const char *init)
+{
+    fn_instance get = (fn_instance)proc(g_vic, instance);
+    fn_init     go  = (fn_init)    proc(g_vic, init);
+    void *o = get && go ? get() : 0;
+    if (o) go(o);                                        /* does nothing if it was done before */
+    return o;
+}
+static void *car_stat(void) { return made("?GetInstance@QVICIFCarStat@@SAPAV1@XZ", "?Initialize@QVICIFCarStat@@QAAXXZ"); }
+
+static fn_init g_ask_power, g_ask_arrival;               /* void Request...() */
+static void *g_carstat;
+
+int ihu_x_unit_ask(int32_t what)
+{
+    if (!g_vic) return 0;
+    if (what == 0) {
+        fn_setcb add = (fn_setcb)proc(g_vic, "?AddEventCallback@QVICIFCarSignal@@QAA_NPBVAbstractQVICIFCarSignalCallBack@@@Z");
+        fn_init  ask = (fn_init) proc(g_vic, "?RequestPowerModeStatus@QVICIFCarSignal@@QBAXXZ");
+        if (!g_carsignal || !add || !ask || !(add(g_carsignal, callback(0, 3, (const void *)power_on)) & 0xff)) return 0;
+        g_ask_power = ask;
+        ask(g_carsignal);
+        return 1;
+    }
+    if (what == 1) {
+        void *sensor = made("?GetInstance@QVICIFSensor@@SAPAV1@XZ", "?Initialize@QVICIFSensor@@QAAXXZ");
+        fn_setcb   set = (fn_setcb)  proc(g_vic, "?SetOnEventCallback@QVICIFSensor@@QAA_NPAVAbstractQVICIFSensorCallback@@@Z");
+        fn_reqgnss ask = (fn_reqgnss)proc(g_vic, "?RequestLocDiagInfo@QVICIFSensor@@QBA_N_N@Z");
+        return sensor && set && ask && (set(sensor, callback(1, 1, (const void *)move_on)) & 0xff) && (ask(sensor, 1) & 0xff);
+    }
+    if (what == 2) {
+        g_carstat = car_stat();
+        fn_setcb add = (fn_setcb)proc(g_vic, "?AddEventCallback@QVICIFCarStat@@QAA_NPBVAbstractQVICIFCarStatCallBack@@@Z");
+        fn_init  ask = (fn_init) proc(g_vic, "?RequestDestinationInfomation@QVICIFCarStat@@QBAXXZ");
+        if (!g_carstat || !add || !ask || !(add(g_carstat, callback(2, 2, (const void *)arrival_on)) & 0xff)) return 0;
+        g_ask_arrival = ask;
+        ask(g_carstat);
+        return 1;
+    }
+    void *stat = car_stat();
+    void (*notify)(void *, int) = (void (*)(void *, int))proc(g_vic, "?RequestNotificationSetCarStat@QVICIFCarStat@@QBAXW4QVICIF_NOTIFICATION_SET@1@@Z");
+    if (!stat || !notify || !take_mileage()) return 0;
+    notify(stat, 1);                                     /* 1: on */
+    return 1;
+}
+
+void ihu_x_unit_again(void)
+{
+    if (g_ask_power) g_ask_power(g_carsignal);
+    if (g_ask_arrival) g_ask_arrival(g_carstat);
 }
 
 uint32_t ihu_x_victoria_gnss(uint8_t *gnss)

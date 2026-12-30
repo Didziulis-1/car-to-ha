@@ -36,12 +36,9 @@ export global State {
     in property <[Act]> first;              // those that the tile has room for
     in property <string> trouble;           // more about one that did not go well
     callback press(int);
-
-    in-out property <bool> trials-open;     // src/trial.rs: the part of the page, and the switch in it. Off at each start
-    in-out property <bool> trials-on;
-    in property <[Act]> trials;
-    in property <string> trial-note;
-    callback try-it(int);
+    in property <[Act]> tests;              // src/voltage.rs and rear.rs, under the car data. Only kept up while car-open
+    in property <string> tested;            // what the tests brought, or why they were not made
+    callback try-out(int);
 
     in property <string> ha-title: "Home Assistant";
     // Home Assistant settings, two-way with the fields; saved by save-settings()

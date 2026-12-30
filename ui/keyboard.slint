@@ -29,7 +29,7 @@ component Cap inherits Rectangle {
         height: parent.height - 4px;
         border-radius: 7px;
         background: touch.pressed || root.lit ? Theme.accent : root.strong ? Theme.track : Theme.page;
-        Text { text: root.text; color: touch.pressed || root.lit ? Theme.on-accent : Theme.text; font-size: 18px; font-weight: 500; }
+        Text { text: root.text; color: touch.pressed || root.lit ? Theme.on-accent : Theme.text; font-size: 17px; font-weight: 600; }
         Image { source: root.icon; width: 22px; height: 22px; colorize: touch.pressed || root.lit ? Theme.on-accent : Theme.text; }
     }
     touch := TouchArea {

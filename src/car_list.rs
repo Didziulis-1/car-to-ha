@@ -3,7 +3,7 @@
 
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 
-use crate::{choices, more, settings, telemetry::{self, Telemetry}, trip::{iso, Report}};
+use crate::{choices, settings, signals, telemetry::{self, Telemetry}, trip::{iso, Report}, voltage};
 
 pub type Line = (String, String);
 const NONE: &str = "—";
@@ -46,8 +46,24 @@ pub fn known(t: &Telemetry, trip: &Report) -> Vec<Line> {
     ];
     let v = t.settings.as_ref();
     let tyres = v.map_or([None; 4], settings::tyres);
-    all.extend(tyres.iter().enumerate().map(|(i, bar)| line(&format!("Tyre {}", i + 1), bar.map(|b| format!("{b:.2} bar")))));
+    all.extend(tyres.iter().zip(settings::WHEELS).map(|(bar, wheel)| line(&format!("Tyre, {wheel}"), bar.map(|b| format!("{b:.2} bar")))));
+    all.push(line("Oil level (test)", t.oil.and_then(|o| Some(format!("{:.1} %{}", o.percent()?, if o.settled() { "" } else { ", not after a stop" })))));
     all.push(line("Fuel use, last kilometre (test)", v.and_then(settings::last_km).map(|l| format!("{l:.1} L/100km"))));
+    all.push(line("Mileage, from the navigation (test)", t.unit.mileage.map(|n| n.to_string())));
+    all.push(line("Arrival (test)", t.unit.arrival.map(|a| a.time().unwrap_or_else(|| "None".into()))));
+    all.push(line("Power mode (test)", t.unit.power.map(|n| n.to_string())));
+    all.push(line("Movement: yaw, roll, pitch (test)", t.unit.movement.map(|[y, r, p]| format!("{y}, {r}, {p}"))));
+    all.push(line("Odometer, from the car (test)", signals::odometer().map(|n| format!("{n} km"))));
+    all.push(line("Supply voltage of the unit (test)", signals::supply().map(|(_, v)| format!("{v:.1} V"))));
+    all.push(line("Lock, gear selector, usage (test)", (signals::lock().is_some() || signals::selector().is_some() || signals::usage().is_some()).then(|| {
+        [signals::lock().map(|(state, _)| state), signals::selector(), signals::usage()].map(|n| n.map_or(NONE.into(), |n| n.to_string())).join(", ")
+    })));
+    all.push(line("Speed, from the car (test)", signals::speed().map(|v| format!("{v:.0} km/h"))));
+    all.push(line("Drive mode (test)", signals::drive_mode().map(|n| n.to_string())));
+    all.push(line("Low fuel (test)", signals::low_fuel().map(|low| if low { "Yes" } else { "No" }.into())));
+    if let Some(v) = voltage::value() {
+        for (i, name) in ["Voltage, first (test)", "Voltage, second (test)"].into_iter().enumerate() { all.push(line(name, v.volts(i).map(|v| format!("{v:.1} V")))) }
+    }
     all.push(line("Heading", t.heading_deg.map(crate::heading_text)));
     all.push(line("Position", t.position.map(|(lat, lon)| format!("{lat:.5}, {lon:.5}"))));
     all.push(line("Time from the satellites", time(t.utc)));
@@ -60,7 +76,7 @@ pub fn known(t: &Telemetry, trip: &Report) -> Vec<Line> {
 pub fn raw(t: &Telemetry) -> Vec<Line> {
     let mut all = Vec::new();
     if let Some(v) = &t.settings {
-        const NAMES: [&str; 11] = ["Fuel, average of ?", "Fuel, last km", "Fuel unit", "Speed unit", "Distance unit", "Temperature unit", "Driver's temperature", "Tyre 1", "Tyre 2", "Tyre 3", "Tyre 4"];
+        const NAMES: [&str; 11] = ["Fuel, average of ?", "Fuel, last km", "Fuel unit", "Speed unit", "Distance unit", "Temperature unit", "Driver's temperature", "Tyre, front left", "Tyre, front right", "Tyre, rear left", "Tyre, rear right"];
         all.extend(NAMES.iter().zip(v).filter(|(_, n)| **n != settings::NONE).map(|(name, n)| line(name, Some(n.to_string()))));
     }
     all.extend(choices::lines(&t.choices).map(|(name, n)| line(name, Some(n.to_string()))));
@@ -72,7 +88,7 @@ pub fn raw(t: &Telemetry) -> Vec<Line> {
     }
     if let Some(extra) = &t.raw_extra {
         for (i, b) in extra.iter().enumerate() {
-            const NAMES: [&str; 14] = [" door, driver", " door, front passenger", " door, behind the driver", " door, behind the passenger", " boot", " window, driver", " window, front passenger", " window, behind the driver", " window, behind the passenger", " roof", " vent air", " vent air", " ignition, climate", ""];
+            const NAMES: [&str; 14] = [" door, driver", " door, front passenger", " door, behind driver", " door, behind passenger", " boot", " window, driver", " window, front passenger", " window, behind driver", " window, behind passenger", " roof", " vent air", " vent air", " ignition, climate", ""];
             all.push(line(&format!("Extra {i}{}", NAMES[i]), Some(b.to_string())));
         }
     }
@@ -80,12 +96,5 @@ pub fn raw(t: &Telemetry) -> Vec<Line> {
     if let Some(g) = &t.raw_gnss {
         for i in (8..14).chain(20..24) { all.push(line(&format!("Satellite {i}"), Some(g[i].to_string()))) }
     }
-    all.extend(more::values().into_iter().map(|(name, b)| (name, bytes(&b))));
     all
-}
-
-/// Those that are not zero, with their place: most of these are nothing but zeros.
-fn bytes(b: &[u8]) -> String {
-    let some: Vec<String> = b.iter().enumerate().filter(|(_, n)| **n != 0).map(|(i, n)| format!("{i}: {n}")).collect();
-    match (b.len(), some.is_empty()) { (0, _) => NONE.into(), (n, true) => format!("{n} zeros"), _ => some.join(", ") }
 }

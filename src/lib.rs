@@ -15,15 +15,18 @@ slint::include_modules!();
 mod buttons;
 mod car_list;
 mod choices;
-mod find;
 mod ha;
 mod journal;
 mod late;
 mod more;
 mod motion;
+mod oil;
+mod probe;
 mod settings;
-mod trial;
+mod signals;
 mod trip;
+mod voltage;
+mod rear;
 
 const SCALE: f32 = 1.4; // as in build.rs
 
@@ -228,10 +231,8 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
     ui.on_open_full(|| unsafe { host_full_screen() });
     load_settings(&ui);
     buttons::load();
-    ui.global::<State>().on_press(|i| buttons::tap(i as usize));
-    trial::load(&|s| log(s));
-    let weak = ui.as_weak();
-    ui.global::<State>().on_try_it(move |i| if weak.upgrade().is_some_and(|ui| ui.global::<State>().get_trials_on()) { trial::tap(i as usize, &|s| log(s)) });
+    ui.global::<State>().on_press(|i| { buttons::tap(i as usize); TAPPED.store(true, Relaxed) });
+    ui.global::<State>().on_try_out(|i| { if i == 0 { voltage::tap(&|s| log(s)) } else { rear::tap(&|s| log(s)) } TAPPED.store(true, Relaxed) });
     let weak = ui.as_weak();
     ui.global::<State>().on_save_settings(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -424,6 +425,12 @@ fn show_buttons(st: &State) {
     show(&st.get_first(), all[..all.len().min(3)].to_vec(), |m| st.set_first(m));
     show(&st.get_buttons(), all, |m| st.set_buttons(m));
     st.set_trouble(buttons::trouble().into());
+    if st.get_car_open() {
+        let (tests, texts): (Vec<Act>, Vec<String>) = [voltage::shown(), rear::shown()].into_iter()
+            .map(|((name, note, how), text)| (Act { name: name.into(), note: note.into(), how }, text)).unzip();
+        show(&st.get_tests(), tests, |m| st.set_tests(m));
+        st.set_tested(texts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n").into());
+    }
 }
 
 /* ---- what is sent only when it has changed ---- */
@@ -494,7 +501,7 @@ fn publish_tick() {
     static EVERY: AtomicU32 = AtomicU32::new(10_000);
     static SOON: AtomicBool = AtomicBool::new(false);
     let t = now();
-    if telemetry::news() | choices::news() { SOON.store(true, Relaxed) }
+    if telemetry::news() | choices::news() | oil::news() | probe::news() | signals::news() | voltage::news() { SOON.store(true, Relaxed) }
     let wait = if SOON.load(Relaxed) { AGAIN_SOON_MS } else { EVERY.load(Relaxed) };
     let gone = t.wrapping_sub(LAST.load(Relaxed));
     // not after a failure: that has its own pace, below
@@ -574,11 +581,14 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
     if before != 0 && t.wrapping_sub(before) > 2000 { log(&format!("[ui] stood still for {} ms", t.wrapping_sub(before))) }
     telemetry::settle();
     if let Some(line) = telemetry::watch() { log(&line) }
-    more::beat(STARTED.load(Relaxed), &|s| log(s));
     settings::beat(&|s| log(s));
     choices::beat(&|s| log(s));
-    find::beat(&|s| log(s));
-    trial::beat(&|s| log(s));
+    signals::beat(&|s| log(s));
+    oil::beat(&|s| log(s));
+    probe::beat(&|s| log(s));
+    more::beat(&|s| log(s));
+    voltage::beat(&|s| log(s));
+    rear::beat(&|s| log(s));
     press_tick();
     test_tick();
     keep_way();
@@ -593,6 +603,7 @@ fn show<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, lines: Vec<T>, set: im
     for (i, l) in lines.into_iter().enumerate() { if now.row_data(i).as_ref() != Some(&l) { now.set_row_data(i, l) } }
 }
 
+static TAPPED: AtomicBool = AtomicBool::new(false); // a button: its new look is not to wait
 /// Moves timers and animations on.
 #[no_mangle] pub extern "C" fn app_tick() {
     TOLD.0.borrow_mut().health.shown = true;
@@ -606,13 +617,9 @@ fn show<T: Clone + PartialEq + 'static>(now: &ModelRc<T>, lines: Vec<T>, set: im
     {
         static UI: AtomicU32 = AtomicU32::new(0);
         static LOG: AtomicU32 = AtomicU32::new(0);
+        static BUTTONS: AtomicU32 = AtomicU32::new(0);
         let st = a.ui.global::<State>();
-        show_buttons(&st);
-        if st.get_trials_open() {
-            let (all, note) = trial::shown();
-            show(&st.get_trials(), all.into_iter().map(|(name, note, how)| Act { name: name.into(), note: note.into(), how }).collect(), |m| st.set_trials(m));
-            st.set_trial_note(note.into());
-        }
+        if TAPPED.swap(false, Relaxed) || t.wrapping_sub(BUTTONS.load(Relaxed)) >= 100 { BUTTONS.store(t, Relaxed); show_buttons(&st) }
         // at once when the list was opened for the first time
         if t.wrapping_sub(UI.load(Relaxed)) >= 500 || st.get_car_open() && st.get_known().row_count() == 0 {
             UI.store(t, Relaxed);

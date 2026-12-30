@@ -187,7 +187,49 @@ Tried with 0.9.9 in a car, parked:
 * Two tests that write (`src/trial.rs`), the first of this app: `SetFanLevelFrontSetting` and `SetTempDriver` of `APS_UserDataEditor` in `AppSettingLib.dll`. The object is made, asked to
   set one number, and unmade. `VehicleFunction.exe` uses the same functions; for the temperature nothing was found there that sends it on to the car, so it may well be only what is stored.
   Nothing else is set: no command goes to the car's other computers, and the function that seems to store the settings for good (`SetSaveSetgToMemPrmnt`) is not called.
-* The lines `[trial] ...` in the log have the number before, each change of it with the time, and the air from the vents before and after. Untried in a car as yet.
+* The lines `[trial] ...` in the log have the number before, each change of it with the time, and the air from the vents before and after.
+* Tried in a car on 30 December 2026, twice each: the stored number changed within a tenth of a second (3 to 4, and 8 to 9), stayed until it was set back, and nothing changed in the
+  climate. So these `Set` functions only store. Nothing in the car can be set this way.
+
+## New in 0.9.12
+
+* A lighter version. The program is a quarter smaller: fewer sizes of letters are built in.
+* Gone are the test buttons (`src/trial.rs`), the search for names in the unit's files (`src/find.rs`, `CarToHa-files.txt`) and the car's other read-only functions (the `src/more.rs` of before,
+  `CarToHa-names.txt`): 18 of the 19 gave nothing but zeros at every start. So the app no longer looks around in the unit.
+* What the driver has set is asked for 20 seconds after the first reading of the car.
+* A position without any change in the car's bytes is in the log only once every ten seconds. Home Assistant gets as many as before.
+* The tyres have the names of their wheels: 1 front left, 2 front right, 3 rear left, 4 rear right. `VehicleFunction.exe` keeps them under these names, and `QtArbiter.exe` asks for them in this order.
+* The oil level (`src/oil.rs`, `sensor.volvo_oil_level`, `[oil] ...` in the log), untried in a car. It is message AF8B of those that the car sends to the unit's programs: one byte, twice the per cent,
+  and the unit shows no more than 120. This was read out of a 3.0's `VehicleFunction.exe`. No library keeps it, so the app listens for it with an `NSubCpuEventCallback` of `NDeviceLib.dll`, as that
+  program does. It sends nothing and asks for nothing. Whether the messages reach this app, and when the car sends this one, is what the test is to show. If three starts bring nothing within five
+  minutes, or the app ends, it is left out (`oil-tries.txt`).
+* Four more things that `QtVictoriaIF.dll` can be asked for (`src/probe.rs`, `[unit] ...` in the log), untried in a car. They are asked for from 30 seconds after the first reading, five seconds
+  apart. One during which the app ended at three starts is left out (`unit-tries.txt`), the others stay:
+  * The power mode: `QVICIFCarSignal::RequestPowerModeStatus`, answered in function 3 of the callback. 0, 1 or 3.
+  * The movement sensor: `QVICIFSensor::RequestLocDiagInfo(true)`, function 1: yaw, roll, pitch. The unit's `qtsensors_victoria.dll` gives them to programs as a gyroscope, so they are likely
+    rates of turning and do not tell whether the car stands level. That is why the oil level does not go by them; they and the power mode are only kept beside each reading.
+  * The arrival: `QVICIFCarStat::RequestDestinationInfomation`, function 2, a struct of 56 bytes: result, year, month, day, hour, minute, second, hours and minutes left, distance (a double at 0x28)
+    and its unit (0x30).
+  * The mileage: `RequestNotificationSetCarStat(1)`. `QtArbiter.exe` sends direction, speed, mileage and the place, but the library's callback leaves the mileage out. So the app takes it where the
+    library's receiver gets the message, by giving that object a copy of its table of functions, in the app's own memory. Only with the very library of which this is known; else there is none.
+* 149 other messages of the car (`src/signals.rs`, `[msg] ...` in the log, no more than 40 lines for each, of the climate, the seats, the parking brake, the trailer and the drive mode 200), heard by the same listener as the oil level and untried in a car. The names are those of the
+  handlers in `VehicleFunction.exe` of a 3.0; 47 are from the message list of a 3.2 in [sensus-apps](https://github.com/Enzo-Amorim/sensus-apps) (MIT). The first eight bytes of the last one are kept.
+  `sensor.volvo_car_messages` is sent once a minute at most. Message DB82, the VIN, is not kept, logged or sent; nor are the messages that only say that another one is missing.
+  Read out of the 3.0's programs: AE99 and AE9A are 0 or 1, not litres; A985 is a speed, high byte first, a step 0.00391, likely m/s; AD93 is the state of the lock, 0 to 3 (3 perhaps locked), and likely what caused it, 0 to 8;
+  AE86 to AE89 are the pressure of a tyre and a state, 0 to 3, with which 3 the pressure is not taken; B094 to B096 are 0 to 31, or 255 for none; A895 is 0 to 3;
+  A880, the windscreen's defroster, and A896, CleanZone, are 0 to 2; A886 and A88B, those of the rear window and the mirrors, and A891, the parking climate, 0 or 1; AE92 is 0 to 7, likely the drive mode;
+  A984, ESC Sport, is 0 to 4. No command that sets the drive mode was found.
+* The rest of what `AppSettingLib.dll` gives as a number (`src/more.rs`, `[more] ...` in the log), untried in a car: 161 Get functions of `APS_UserDataSetting`, once a minute, and then, once, 137 of
+  `APS_SharedMemoryCarConfigGetter`, asked of an `APS_SystemSetting` as `QtVictoriaIF.dll` does it. They come after the 40 have gone well. Either is left out if the app ended during it at two starts
+  (`more-tries.txt`, `equipment-tries.txt`). Those that give a text or a struct are left out: profile names, accounts, the VIN, paths.
+* A test that sends (`src/voltage.rs`, `[volt] ...` in the log), untried in a car: the button *Read battery voltage (test)*. `Diag.exe` of a 3.0 has the second processor measure with the command D303, through
+  `NSubCpuSystem::SendCmd` of `NDeviceLib.dll`: 10 00 begins the one measurement and 10 01 ends it, 09 00 and 09 01 the other. The answer is message D384, the same first byte and then tenths of a volt; 255
+  is none. With other first bytes the same command does other things, so `host/victoria.cpp` sends no others with it. Each is ended after its answer, after five seconds, or when the car begins to move.
+  That the app itself is closed by the unit within these seconds is the one case in which a measurement is not ended.
+* A second one (`src/rear.rs`, `[rear] ...` in the log), untried in a car: the button *Rear window heating (test)*. `VehicleFunction.exe` of a 3.0 answers the message A885, the car's own button, by sending A80A
+  with 1 or 0, and takes A886 as the answer. The app sends 1 and, 15 seconds later or when the car moves, 0. The unit's program has not asked for it, so it does not switch it off after its usual time: the app has to.
+* Known and left out: the way ahead and the route, whose structs are not known well enough and hold the destination; whether the sound is muted; the versions of the unit's programs; the last sources.
+* While the app is on the screen, it looks ten times a second at how the buttons are to look, not fifty times, and at once after a tap.
 
 ## Finding the gear
 
@@ -209,8 +251,7 @@ after the test: the token in it is like a password. While it is there, it replac
 | `[car] has ...`, `[car] misses ...` | what this unit's library has |
 | `[car] signals: N bytes and M, a 3.2 has 40 and 14` | whether the data has the same size |
 | `[car] changed car=... extra=...` | the raw bytes, each time they change. Those that change with the lever are the gear |
-| `[car] fix=... kmh=... deg=...` | what comes with each position, and the speed and heading worked out from it |
-| `[more] ...=...` | what the car's other read-only functions give, each time it changes (`src/more.rs`) |
+| `[car] fix=... kmh=... deg=...` | what comes with a position, and the speed and heading worked out from it. Alone at most every ten seconds |
 | `[choice] changed: ...` | what the driver has set, by name, with the number before and after |
 | `[ui] stood still for ... ms` | the app was held, as when another one is open |
 | `[car] asked for the position: 1 1`, `position` | the position works |

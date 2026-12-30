@@ -37,6 +37,7 @@ PLACES = {2: (0, 0, 0, 0, 0, 0, 2), 3: (8, 320, 748, 576, 8, 499, 3), 4: (10, 56
 QT, IVI = ('qt5core.dll', 'qt5gui.dll', 'qt5quick.dll', 'qt5qml.dll'), 'iviextension.dll'
 VIC = 'qtvictoriaif.dll'
 APS = 'appsettinglib.dll'
+DEV = 'ndevicelib.dll'
 GL_SET = {'viewport': (0xBA2, 4), 'program': (0x8B8D, 1), 'array buffer': (0x8894, 1), 'texture unit': (0x84E0, 1),
           'texture': (0x8069, 1), 'unpack alignment': (0xCF5, 1)}
 
@@ -92,8 +93,6 @@ class TileSim(S.Sim):
         u.mem_map_ptr(S.NULL_TOP, S.MEM - S.NULL_TOP, S.UC_PROT_ALL, self.host + S.NULL_TOP)
         u.mem_map(S.STUBS, 0x10000, S.UC_PROT_READ | S.UC_PROT_EXEC)
         u.mem_write(S.STUBS, struct.pack('<I', 0xE12FFF1C) * len(self.stubs))
-        for page, b in self.rom().items():
-            if page != S.STUBS: u.mem_map(page, 4096, S.UC_PROT_READ); u.mem_write(page, b)
         self.cpus.append(u)
         u.reg_write(A.UC_ARM_REG_C1_C0_2, u.reg_read(A.UC_ARM_REG_C1_C0_2) | 0xF << 20)
         u.reg_write(A.UC_ARM_REG_FPEXC, 1 << 30)
@@ -134,11 +133,13 @@ class TileSim(S.Sim):
             return self.o.real_net and getattr(self, 'net_' + name, None) or getattr(self, 'ws2_' + name, None)
         if dll == VIC and self.o.car:
             return getattr(self, 'v_' + name.split('@@')[0].lstrip('?').replace('@', '_'), None) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
+        if dll == DEV: return {'??0NSubCpuEventCallback@@QAA@XZ': self.d_make, '??0NSubCpuSystem@@QAA@XZ': self.d_sender,
+                                 '?SendCmd@NSubCpuSystem@@QAA?AW4NSUBCPU_SEND_RET@@KPAXK@Z': self.d_send}.get(name) if name[3:].split('@')[0] not in self.o.no_export else None
         if dll == APS:
             short = {'??0': 'make', '??1': 'unmake'}.get(name[:3]) or name.split('@')[0].lstrip('?')
             if short in self.o.no_export: return None
-            if 'APS_UserDataEditor' in name: return self.setter(short) if short[:3] == 'Set' else getattr(self, 'e_' + short, None)
-            return getattr(self, 's_' + short, None) or (self.choice(short, name[-4]) if re.fullmatch(r'\?Get\w+@APS_UserDataSetting@@QAA[EF]XZ', name) else None)
+            if not re.search('APS_UserDataSetting|APS_SystemSetting|APS_SharedMemoryCarConfigGetter', name): self.problem(f'{name}: only what the driver has set is read')
+            return getattr(self, 's_' + short, None) or (self.choice(short, name[-3]) if re.fullmatch(r'\?Ge\w+@APS_(UserDataSetting|SharedMemoryCarConfigGetter)@@QAA(E|F|H|_N)XZ', name) else None)
         if dll == 'iphlpapi.dll': return getattr(self, 'i_' + name, None)
         if dll == 'fwpuclnt.dll': return getattr(self, 'f_' + name, None)
         if dll in QT or dll == IVI:
@@ -298,17 +299,6 @@ class TileSim(S.Sim):
         n, unit, km = self.o.car_size, *((2, 0) if self.now() < 1 else (0, 710))      # as in the car: nothing is known at first
         self.wr(out, (struct.pack('<12xIII4xI', unit, unit, unit, 33) + b'\1' * 1000)[:n] if n > 40 else struct.pack('<I8xIII4xI4xI', 0 if unit else 2 if self.now() > 8 else 1, unit, unit, unit, 0 if unit else 256 + 7 if int(self.now()) % 4 < 2 else 33, km))
         return out
-    # more that a 3.0's might have (tests/run.py makes a file with their names)
-    def v_GetTirePressure_QVICIFCarSignal(self, this, out, *_):
-        if this != self._vcar: self.problem('GetTirePressure: this and the result are swapped')
-        self.wr(out, struct.pack('<4H', 240, 241, 242, 243 if self.now() < 15 else 199)); return out
-    def v_GetDoorOpen_QVICIFCarSignal(self, *_): return 0xABCDEF01
-    def v_GetInstance_QVICIFCarStat(self, *_): return self.__dict__.setdefault('_vstat', self.alloc(16))
-    def v_Initialize_QVICIFCarStat(self, *_): self._stat_ready = True; return 0
-    def v_GetIgnition_QVICIFCarStat(self, this, *_):
-        if self.o.more_crash: raise S.GuestExit(5)
-        if this != self._vstat or not self._stat_ready: self.problem('GetIgnition: not on its object')
-        return 3
     # ---- AppSettingLib.dll, with --settings: an object that the caller makes room for, and that writes more than one would think
     def s_make(self, this, *_):
         if this % 8: self.problem('the settings object is not aligned')
@@ -316,44 +306,118 @@ class TileSim(S.Sim):
     def s_unmake(self, this, *_): self.aps(this); self._aps = None; return 0
     def aps(self, this):
         if this != getattr(self, '_aps', None): self.problem('a setting is asked of something else than the object')
-        if self.o.more_crash: raise S.GuestExit(5)
+        if self.o.settings_crash: raise S.GuestExit(5)
     def s_GetAvgFuelConsumption(self, this, *_): self.aps(this); return self.o.fuel[0]
     def s_GetCurrentFuelConsumption(self, this, *_): self.aps(this); return self.o.fuel[1] & 0xFFFFFFFF
     def s_GetFuelConsumptionUnit(self, this, *_): self.aps(this); return 0xABCDEF00 | self.o.fuel[2]      # a byte: the rest is rubbish
     def s_GetSpeedUnit(self, this, *_): self.aps(this); return 0xABCDEF00
     def s_GetDistanceLongUnit(self, this, *_): self.aps(this); return 0xABCDEF01
     def s_GetTempUnit(self, this, *_): self.aps(this); return 0xABCDEF00
-    def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCD0000 | self.stored('GetTempDriver', self.o.set_temperature) & 0xFFFF    # a short
-    # its other object, that sets: what is set is kept, or as --set-does says
-    def e_make(self, this, *_): self.wr(this, b'\x5E' * 600); self._editor = this; return this
-    def e_unmake(self, this, *_):
-        if this != self._editor: self.problem('not the object that sets')
-        self._editor = None; return 0
-    def setter(self, short):
-        def put(this, n, *_):
-            if short not in ('SetFanLevelFrontSetting', 'SetTempDriver'): self.problem(f'{short} is not to be called')
-            if this != getattr(self, '_editor', None): self.problem('something is set on another object')
-            if not 0 < n <= (5 if 'Fan' in short else 24): self.problem(f'{short} {n}')
-            print(f'sim: {short} {n} at {self.now():.1f}')
-            if self.o.set_does == 'ends': raise S.GuestExit(5)
-            if self.o.set_does != 'nothing': self.__dict__.setdefault('_stored', {})['G' + short[1:]] = n, self.now()
-            return 0
-        return put
-    def stored(self, short, n):
-        new, t = getattr(self, '_stored', {}).get(short, (n, 0))
-        return n if self.o.set_does == 'undone' and self.now() > t + 3 else new
+    def s_GetTempDriver(self, this, *_): self.aps(this); return 0xABCD0000 | self.o.set_temperature & 0xFFFF    # a short
     def choice(self, short, kind):
         """what the driver has set: 1, or as --choose says; above its byte, or its 16 bits, is rubbish"""
         def get(this, *_):
             self.aps(this)
-            if self.o.choice_crash: raise S.GuestExit(5)
+            if self.o.choice_crash or short == self.o.more_crash: raise S.GuestExit(5)
             n = next((int(v) for t, k, v in reversed(self.o.choose) if k == short and float(t) <= self.now()), 1)
-            n = self.stored(short, n)
-            return 0xABCDEF00 | n if kind == 'E' else 0xABCD0000 | n
+            return n if kind == 'H' else 0xABCD0000 | n if kind == 'F' else 0xABCDEF00 | n
         return get
     def s_GetTirePressure(self, this, which, *_): self.aps(this); return 0xABCDEF00 | self.o.fuel[3] + which
+    # ---- NDeviceLib.dll, with --oil: the messages of the car. Its object calls nothing good until the app has put its own functions in
+    def d_make(self, this, *_):
+        if this % 4: self.problem('the object for the messages is not aligned')
+        if hasattr(self, '_listener'): self.problem('it listens twice')
+        self.w32(this, 0xDEAD0000); self._listener = this; return this
+    def messages(self):
+        """another message each second, and the oil level when --oil says so"""
+        if not hasattr(self, '_listener') or self.now() < getattr(self, '_next_message', 0): return
+        self._next_message = self.now() + 1
+        if self.o.oil_crash: raise S.GuestExit(5)
+        due = [n for t, n in self.o.oil if t <= self.now()]
+        new, self._oil_told = due[getattr(self, '_oil_told', 0):], len(due)
+        said = [m for t, *m in self.o.say if t <= self.now()]
+        answers, self._volts = getattr(self, '_volts', []), []
+        fresh, self._said = said[getattr(self, '_said', 0):], len(said)
+        for number, data in [(0xAE99, b'\1')] + [(0xAF8B, bytes([n])) for n in new] + fresh + answers:
+            at = self.alloc(64)
+            self.wr(at + 32, data); self.wr(at, struct.pack('<8I', 0xDEAD0000, 1, 2, 3, 4, number, len(data), at + 32))
+            self.todo.append((self.r32(self.r32(self._listener) + 4), self._listener, at))
+    # what the app may send there: the four of the voltage test and the two of the rear window, each that begins before the one that ends
+    def d_sender(self, this, *_): self.wr(this, b'\x5E' * 8); self._sender = this; return this
+    def d_send(self, this, number, data, n, *_):
+        what = self.rd(data, n) if n in (1, 2) else b''
+        print(f'sim: sent to the car {number:X} {what.hex()}')
+        if this != getattr(self, '_sender', None): self.problem('a command is sent with something else than the object')
+        if (number, what) in ((0xA80A, b'\0'), (0xA80A, b'\1')):
+            if self.o.rear_crash: raise S.GuestExit(5)
+            if self.o.rear is not None: self.__dict__.setdefault('_volts', []).append((0xA886, bytes([self.o.rear if what[0] else 0])))
+            return 0
+        if number != 0xD303 or what not in (b'\x10\0', b'\x10\1', b'\x09\0', b'\x09\1'): self.problem('this is never to be sent')
+        elif (what[1] == 0) != (getattr(self, '_measures', None) is None) or what[1] and what[0] != self._measures: self.problem('the measurements are not begun and ended in turn')
+        else: self._measures = None if what[1] else what[0]
+        if self.o.volts_crash: raise S.GuestExit(5)
+        if what[1:] == b'\0' and self.o.volts: self.__dict__.setdefault('_volts', []).append((0xD384, bytes([what[0], self.o.volts[what[0] == 9]])))
+        return 0
+    # ---- the rest of QtVictoriaIF.dll: with --unit it answers, without it is there and says nothing ----
+    def call(self, function, *args):
+        """the app's function, with more than the four words that the loop hands over: a struct by value lies on the stack"""
+        if not hasattr(self, '_caller'):                 # caller(block): block = function, r0 to r3, twelve words for the stack
+            self._caller = self.alloc(64)
+            self.wr(self._caller, struct.pack('<16I', 0xE92D4070, 0xE1A04000, 0xE24DD030, 0xE2845014, 0xE1A0600D, *(0xE8B5000F, 0xE8A6000F) * 3,
+                                              0xE994000F, 0xE594C000, 0xE12FFF3C, 0xE28DD030, 0xE8BD8070))
+        block = self.alloc(68)
+        self.wr(block, struct.pack('<17I', function, *[a & 0xFFFFFFFF for a in args], *[0xDEADBEEF] * (16 - len(args))))
+        self.todo.append((self._caller, block))
+    def function_of(self, object, n): return self.r32(self.r32(object) + 4 * n)
+    OFFSETS = {'GetInstance@QVICIFCarStat': 0x15004, 'Initialize@QVICIFCarStat': 0x2D378, 'RequestNotificationSetCarStat@QVICIFCarStat': 0x2D4C4,
+               'RequestPowerModeStatus@QVICIFCarSignal': 0x2FB98, 'RequestLocDiagInfo@QVICIFSensor': 0x47174, 'GetInstance@QVICIFSensor': 0x151B4}
+    def at_home(self, name, stub):
+        """where the library of a 3.0 has it, for the few that the app compares"""
+        at = self.OFFSETS.get(name.split('@@')[0].lstrip('?'))
+        if at is None or self.o.unit_other: return stub
+        if not hasattr(self, '_image'):
+            i = self._image = self.alloc(0x84000)
+            self.w32(i + 0x82C1C, i + 0x5D844)
+            for n in range(65): self.w32(i + 0x5D844 + 4 * n, self.stub(VIC, 'other message'))
+            self.w32(i + 0x5D844 + 4 * 5, i + 0x25374)
+            self.wr(i + 0x25374, struct.pack('<2I', 0xE51FF004, self.stub(VIC, '?Position@Library@@')))
+        self.wr(self._image + at, struct.pack('<2I', 0xE51FF004, stub))      # ldr pc, the word behind
+        return self._image + at
+    def v_Position_Library(self, this, *_):
+        if this != self._image + 0x82C1C: self.problem('the position is passed on with another object')
+        if not getattr(self, '_passed', 0): print('sim: the library gets the position too')
+        self._passed = 1; return 0
+    def asked(self, what):
+        if self.o.unit_crash == what: raise S.GuestExit(5)
+        return self.o.unit
+    def v_AddEventCallback_QVICIFCarSignal(self, this, cb, *_): self._power_cb = cb; return 0xABCD01
+    def v_RequestPowerModeStatus_QVICIFCarSignal(self, this, *_):
+        if this != self._vcar: self.problem('the power mode is asked of something else than the object')
+        if self.asked('power'): self.call(self.function_of(self._power_cb, 3), self._power_cb, self.o.unit[0])
+        return 0
+    def v_GetInstance_QVICIFSensor(self, *_): return self.__dict__.setdefault('_vsensor', self.alloc(16))
+    def v_Initialize_QVICIFSensor(self, *_): return 0
+    def v_SetOnEventCallback_QVICIFSensor(self, this, cb, *_): self._move_cb = cb; return 0xABCD01
+    def v_RequestLocDiagInfo_QVICIFSensor(self, this, on, *_):
+        if self.asked('movement'): self.call(self.function_of(self._move_cb, 1), self._move_cb, -3, 12, 40)
+        return 0xABCD01
+    def v_GetInstance_QVICIFCarStat(self, *_): return self.__dict__.setdefault('_vstat', self.alloc(16))
+    def v_Initialize_QVICIFCarStat(self, *_): return 0
+    def v_AddEventCallback_QVICIFCarStat(self, this, cb, *_): self._stat_cb = cb; return 0xABCD01
+    def v_RequestDestinationInfomation_QVICIFCarStat(self, *_):
+        if self.asked('arrival'):
+            when = (2026, 12, 30, 14, 5, 0, 1, 25) if self.o.unit[2] else (0,) * 8
+            self.call(self.function_of(self._stat_cb, 2), self._stat_cb, 0xABCDEF00 | (self.o.unit[2] > 0), *when, 0xDEADBEEF, *struct.unpack('<2I', struct.pack('<d', self.o.unit[2])), 1, 0)
+        return 0
+    def v_RequestNotificationSetCarStat_QVICIFCarStat(self, this, on, *_):
+        if on != 1: self.problem(f'the position is asked for with {on}')
+        if self.asked('mileage'):
+            me = self._image + 0x82C1C                    # as the library is called: a head of three words, direction, speed, mileage, place
+            for n in (0, 1): self.call(self.function_of(me, 5), me, 0x70000000, 1, 0, 90, 50, self.o.unit[1] + n, 11, 22)
+        return 0
     def fixes(self):
         """a position every second, from a car that stands or goes straight on"""
+        self.messages()
         if self.now() < getattr(self, 'next_fix', 1e9): return
         self.next_fix = self.now() + 1
         (lat, lon), (kmh, deg) = self.o.car, self.o.car_moves if self.now() >= self.o.car_starts else (0, 0)
@@ -414,35 +478,14 @@ class TileSim(S.Sim):
                 self.w32(p, self.super_meta)
 
     def GetModuleFileNameW(self, mod, out, n, *_):
-        s = '\\Windows\\QtVictoriaIF.dll' if self.mods.get(mod) == VIC else self.package + 'app\\' + Path(self.o.exe).name
+        s = self.package + 'app\\' + Path(self.o.exe).name
         self.wr(out, (s + '\0').encode('utf-16-le'))
         return len(s)
-
-    # ---- the memory around the code of AppSettingLib.dll (its functions are stubs), with --rom FILE: no headers, holes, and the
-    # list of names some way behind the code, over the border of two pages. FILE: the list as it stands in the memory.
-    def rom(self):
-        if not hasattr(self, '_rom'):
-            self._rom = {}
-            if self.o.rom:
-                name = b'?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ\0'
-                shorter = b'\7\0' + name + b'\0\2\0?Import@@YAXXZ\0'                    # another library's, that uses a function of it
-                at, b = S.STUBS + 0x20000, Path(self.o.rom).read_bytes()
-                data = (b'\xE5' * 3000 + b'\x41\0\x05\1' + b + b'\xFE').ljust(-(-(3005 + len(b)) // 4096) * 4096, b'\0')
-                pages = {S.STUBS: b'\xE1' * 4096, S.STUBS - 0x8000: (b'\xE1' * 100 + shorter).ljust(4096, b'\0'), S.STUBS + 0x1F0000: shorter.ljust(4096, b'\0')}
-                self._rom = pages | {at + i: data[i:i + 4096] for i in range(0, len(data), 4096)}
-        return self._rom
-    def ReadProcessMemory(self, process, at, to, n, got, *_):
-        if process != 66 or at % 4096 or n != 4096: self.problem('ReadProcessMemory: not a page of its own')
-        if self.o.rom_crash: raise S.GuestExit(5)
-        b = self.rom().get(at)
-        if not b: self.last_error = 299; return 0
-        self.wr(to, b); self.w32(got, n); return 1
-    def IsBadReadPtr(self, at, n, *_): return int(at not in self.rom() or at == S.STUBS)
 
     def LoadLibraryW(self, name, *_):
         n = self.wstr(name).lower()
         if any(x in n for x in ('physicalmemory', 'ipilib', 'iccom_if', 'shm.dll', 'vehiclefunction')): self.problem(f'{n} is not to be loaded')
-        if n in self.o.without or (n == APS and not self.o.settings):
+        if n in self.o.without or (n == APS and not self.o.settings) or (n == DEV and self.o.oil is None):
             self.last_error = 126
             return 0
         self.mods[0x5000 + len(self.mods)] = n
@@ -453,7 +496,7 @@ class TileSim(S.Sim):
         if not self.find(dll, fn):
             if fn.split('@')[0].lstrip('?') not in self.o.no_export: self.problem(f'{dll} stand-in has no {fn}')
             return 0
-        return self.stub(dll, fn)
+        return self.at_home(fn, self.stub(dll, fn)) if dll == VIC else self.stub(dll, fn)
 
     def FindFirstFileW(self, pattern, fd, *_):
         p = self.wstr(pattern)
@@ -704,7 +747,7 @@ class TileSim(S.Sim):
                 e = self.todo.popleft()
                 if callable(e):
                     e(); continue
-                self.wr(self.args, struct.pack('<4I', *e[1:]))
+                self.wr(self.args, struct.pack('<4I', *e[1:], *[0] * (5 - len(e))))
                 return e[0]
             for b in self.beats:
                 if t >= b[0]:
@@ -762,16 +805,24 @@ def main():
     ap.add_argument('--climate-off', type=float, default=1e9, metavar='T')
     ap.add_argument('--climate-on', type=float, default=1e9, metavar='T', help='when it is on again; its air is zero for two seconds more')
     ap.add_argument('--choose', action='append', default=[], type=lambda s: s.split(','), metavar='T,NAME,N', help='from then on the function NAME of AppSettingLib.dll gives N')
+    ap.add_argument('--oil', type=lambda s: [(float(t), int(n)) for t, n in (x.split('=') for x in s.split(',') if x)], metavar='T=N,...', help='the unit has NDeviceLib.dll, and the car sends N at T')
+    ap.add_argument('--unit', type=lambda s: [int(s.split(',')[0]), int(s.split(',')[1]), float(s.split(',')[2])], metavar='POWER,MILEAGE,DISTANCE', help='the library for apps answers with these, and with a movement; DISTANCE 0: no route')
+    ap.add_argument('--unit-other', action='store_true', help='it is another version of it: its functions lie elsewhere')
+    ap.add_argument('--unit-crash', metavar='WHAT', help='asking for the power, the movement, the arrival or the mileage ends the program')
+    ap.add_argument('--say', action='append', default=[], type=lambda s: (float(s.split(',')[0]), int(s.split(',')[1], 16), bytes.fromhex(s.split(',')[2])), metavar='T,NUMBER,BYTES', help='with --oil: the car sends this message at T; in order of time')
+    ap.add_argument('--volts', type=lambda s: [int(n) for n in s.split(',')], metavar='FIRST,SECOND', help='with --oil: what the two measurements bring, in tenths of a volt')
+    ap.add_argument('--rear', type=int, metavar='N', help='with --oil: what the car answers when the rear window heating is switched on; 1: it is on')
+    ap.add_argument('--rear-crash', action='store_true', help='switching it on ends the program')
+    ap.add_argument('--volts-crash', action='store_true', help='the first command ends the program')
+    ap.add_argument('--more-crash', metavar='FUNCTION', help='asking for this one of AppSettingLib.dll ends the program')
+    ap.add_argument('--oil-crash', action='store_true', help='the first message ends the program')
     ap.add_argument('--choice-crash', action='store_true', help='asking for such a one ends the program')
     ap.add_argument('--services', type=int, default=0, help='what an action of Home Assistant is answered with; 1: not at all')
     ap.add_argument('--set-temperature', type=int, default=-5, metavar='N', help="the driver's, as the library gives it")
-    ap.add_argument('--set-does', choices=('keeps', 'nothing', 'undone', 'ends'), default='keeps', help='what comes of a number that the app sets there: undone after three seconds, or it ends the program')
     ap.add_argument('--settings', action='store_true', help='the unit has AppSettingLib.dll')
-    ap.add_argument('--rom', metavar='FILE', help='the list of names that AppSettingLib.dll has in the memory')
-    ap.add_argument('--rom-crash', action='store_true', help='looking there ends the program')
     ap.add_argument('--fuel', type=lambda s: tuple(map(int, s.split(','))), default=(78, -1, 2, 10), metavar='AVERAGE,NOW,UNIT,TYRE', help='what it tells')
     ap.add_argument('--log-status', type=int, default=200, help='what the log is answered with')
-    ap.add_argument('--more-crash', action='store_true')
+    ap.add_argument('--settings-crash', action='store_true', help='asking it ends the program')
     ap.add_argument('--car-size', type=int, default=40, help='bytes that its GetInfo writes')
     ap.add_argument('--car-crash', action='store_true', help='it ends the program')
     ap.add_argument('--no-export', action='append', default=[], metavar='NAME', help='a function it does not have')

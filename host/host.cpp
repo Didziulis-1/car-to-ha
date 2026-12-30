@@ -68,12 +68,6 @@ static void copy_log()
     if (back == 1) wsprintfW(to, L"\\%s\\CarToHa-before.log", fd.cFileName);
     else wsprintfW(to, L"\\%s\\CarToHa-before%d.log", fd.cFileName, back);
     if (all || size_of(from) != size_of(to)) copy_file(from, to);
-    wsprintfW(from, L"%sdata\\car-names.txt", g_base);
-    wsprintfW(to, L"\\%s\\CarToHa-names.txt", fd.cFileName);
-    if (size_of(from) != size_of(to)) copy_file(from, to);
-    wsprintfW(from, L"%sdata\\file-names.txt", g_base);
-    wsprintfW(to, L"\\%s\\CarToHa-files.txt", fd.cFileName);
-    if (size_of(from) != size_of(to)) copy_file(from, to);
   } while (FindNextFileW(h, &fd));
   FindClose(h);
 }

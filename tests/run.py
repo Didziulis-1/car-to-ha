@@ -51,12 +51,12 @@ EYE, TOKEN = '669,500', '300,500'
 HA_HEAD, CAR_HEAD = '380,155', '380,262'                # a tap there opens a part, or closes it
 BUTTONS = record(b'button=Gate|cover.gate|cover.toggle|ask\nbutton=\xc5\xa0viesa|light.hall|light.toggle\nbutton=Heating|climate.house|climate.turn_on\nbutton=Evening|scene.evening|scene.turn_on\n')
 GATE, LIGHT, TILE_LIGHT = '200,150', '560,150', '380,725'
-TRIAL_HEAD, TRIAL_ON, TRY_FAN, TRY_TEMP = '380,370', '80,541', '200,618', '560,618'
-OPEN_TRIAL = f'--tap 1.5,{TRIAL_HEAD} --tap 2.3,{TRIAL_ON}'
-TRIAL = f'--settings --fuel 97,212,0,104 --set-temperature 8 --choose 0,GetFanLevelFrontSetting,3 --state 0.3,4 {OPEN_TRIAL}'
-twice = lambda t, at: f'--tap {t},{at} --tap {t + 1},{at}'
 OPEN_HA, OPEN_CAR = f'--tap 1,{HA_HEAD}', f'--tap 1,{CAR_HEAD}'
+# up to the button of the voltage test, which is below the list of car data, and the button. The page is then at its end
+REAR = '380,178'   # the button below it
+DOWN, VOLT = '--drag 5,300,850,300,400 --drag 6.5,300,850,300,283 --drag 7.5,300,850,300,283', '380,90'
 HA_LAN = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n1')
+OLD_TRIP = record(b'12345 1200 1798316203 1798316203')     # it ended five hours before the time that the stand-in gives
 HERE = '--car 51.4779,-0.0015'                          # a stand-in for the car's library (Greenwich)
 OUT = {'UH1/CarToHa.txt': b'server = ha.example.org\r\ntoken = NEWTOKEN.a-b_c\r\n'}
 DEMO = {'demo.txt': b''}
@@ -66,40 +66,12 @@ address = lambda name, *ips: record(struct.pack('<5I', zlib.crc32(name), *ips, *
 KNOWN = address(b'ha.example.org', 0xCB007101, 0xCB007102)
 KNOWN_HOME = address(b'homeassistant.local', 0xC0A80132)
 # a long log of a run before: with what is left out, with what JSON must not have as it is, and with no end to its last line
-LONG_LOG = b''.join(b'06:00:00 [x] line %d\r\n06:00:00 [car] fix=00\r\n06:00:00 [more] GetDriverDistraction@QVICIFCarConfiguration=00\r\n' % i for i in range(900)) + b'06:00:01 [x] "a\\b" \xff\r\n06:00:02 [x] it ends he'
+LONG_LOG = b''.join(b'06:00:00 [x] line %d\r\n06:00:00 [car] fix=00\r\n06:00:00 [ha] sending\r\n' % i for i in range(900)) + b'06:00:01 [x] "a\\b" \xff\r\n06:00:02 [x] it ends he'
 GPS = '/api/states/device_tracker.volvo_gps '
 LATE = 'sensor.volvo_gps_late HTTP'
 
 
 
-def library(names):
-    """a library file with nothing in it but the names of its functions"""
-    at, texts, table = 0x1000 + 40 + 4 * len(names), b'', b''
-    for n in sorted(names):
-        table += struct.pack('<I', at + len(texts))
-        texts += n.encode() + b'\0'
-    sec = struct.pack('<IIIIIIIIII', 0, 0, 0, 0, 0, 0, len(names), 0, 0x1028, 0) + table + texts
-    head = b'MZ'.ljust(0x3C, b'\0') + struct.pack('<I', 0x40) + b'PE\0\0' + struct.pack('<HHIIIHH', 0x1C2, 1, 0, 0, 0, 224, 0)
-    head += b'\0' * 96 + struct.pack('<II', 0x1000, len(sec)) + b'\0' * 120
-    head += b'.rdata\0\0' + struct.pack('<IIII', len(sec), 0x1000, len(sec), 0x400) + b'\0' * 16
-    return head.ljust(0x400, b'\0') + sec
-
-
-# The stand-in has only the first six. Asking it for another one is an error, and so are those that must not be called.
-NAMES = ['?GetInstance@QVICIFCarSignal@@SAPAV1@XZ', '?Initialize@QVICIFCarSignal@@QAAXXZ', '?GetInstance@QVICIFCarStat@@SAPAV1@XZ', '?Initialize@QVICIFCarStat@@QAAXXZ',
-         '?GetTirePressure@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info_TirePressure@@XZ', '?GetDoorOpen@QVICIFCarSignal@@QBA_NXZ',
-         '?GetIgnition@QVICIFCarStat@@QBA?AW4QVICIF_IGN@QVICIFCommon@@XZ', '?GetInfo@QVICIFCarSignal@@QBA?AUQVICIF_CarSignal_Info@@XZ',
-         '?GetVin@QVICIFCarStat@@QBA?AUQVICIF_Common_String@@XZ', '?GetSeat@QVICIFCarStat@@QBAHH@Z', '?RequestReset@QVICIFCarStat@@QBA_NXZ',
-         '?SetLock@QVICIFCarStat@@QBA_NXZ', '?GetDriverDistraction@QVICIFCarStat@@QBA?AUQVICIF_CarStat_Info@@XZ', '?GetMode@QVICIFMedia@@QBAHXZ', '?GetBuffer@QVICIFCarStat@@QAAPAXXZ']
-MANY = ['GetA', 'GetB'] + [f'GetC{n:04}' for n in range(3098)]
-# a program with names in both kinds of letters, at even and odd places, one across the border of two blocks, and what is none
-HUB = b'MZ\0' + b'.?AVVFSpeedHandler@@\0' + 'VFFuelHandler'.encode('utf-16-le') + b'\0\0' + b'VFHandler\0Notifying\0VFOther\0' + 'NotifyLowFuel'.encode('utf-16-le') + b'\0\0'
-HUB = HUB.ljust(32768 - 5, b'\1') + b'VFDoorHandler\0' + b'\2' * 50000
-# as the unit's linker leaves it: the library's own name, then all others, in order
-APS_NAMES = sorted(['??0APS_UserDataSetting@@QAA@XZ', '?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ', '?GetFuelLevel@APS_Car@@QAAHXZ'] + [f'?Get{n:04}@APS_Car@@QAAHXZ' for n in range(2486)])
-ROM = b'\0'.join(n.encode() for n in ['AppSettingLib.dll'] + APS_NAMES) + b'\0'
-ROM_FILE = out.resolve() / 'rom.bin'
-MORE = {'ha.a': HA_ON, 'Windows/QtVictoriaIF.dll': library(NAMES)}
 
 # name -> (simulator arguments, texts that must be in its output, {file: bytes} to pre-seed, texts that must not be there)
 SCENES = {
@@ -160,27 +132,6 @@ SCENES = {
     'choices-less': (f'{HERE} --settings --no-export GetFanLevelFrontSetting --state 0.3,4 --exit-after 36', ['misses ?GetFanLevelFrontSetting@APS', '{"air_conditioning":1'], {'ha.a': HA_ON}, ['fan_level']),
     'choices-end-it': (f'{HERE} --settings --choice-crash --state 0.3,4 --exit-after 45', ['[choice] asks'], {'ha.a': HA_ON, 'choice-tries.txt': VERSION + b' 1'}, ['[choice] goes well']),
     'choices-left-out': (f'{HERE} --settings --choice-crash --fuel 97,212,0,104 --state 0.3,4 --exit-after 40', ['[choice] left out', 'sensor.volvo_tyre_1 HTTP'], {'ha.a': HA_ON, 'choice-tries.txt': VERSION + b' 2'}, ['[choice] asks', 'car_settings']),
-    # the test buttons: they are not there until the switch is on
-    'trial-look': (f'--state 0.3,4 --shot 1.2,a.png {OPEN_TRIAL} --shot 3.2,b.png --exit-after 5', ['first frame'], {'ha.a': HA_OFF}, ['sim: Set']),
-    'trial-fan': (f'{HERE} {TRIAL} --tap 48,{TRY_FAN} --shot 48.8,a.png --tap 49,{TRY_FAN} --shot 52,b.png --shot 64,c.png --exit-after 66', ['[trial] fan: is 3, sets 4', 'reads 4', 'is 4, sets 3 back', 'reads 3', 'level 4 and is level 3 again'], {'ha.a': HA_ON}),
-    'trial-temperature': (f'{HERE} {TRIAL} {twice(48, TRY_TEMP)} --shot 64,a.png --exit-after 66', ['temperature: is 8, sets 9', 'is 9, sets 8 back', '19.5 °C and is 19.0 °C again'], {'ha.a': HA_ON}),
-    # the car puts it back, or it never changes: then the app sets nothing more
-    'trial-undone': (f'{HERE} {TRIAL} --set-does undone {twice(48, TRY_FAN)} --exit-after 65', ['reads 4', 'is 3, left as it is', 'then something else set it to level 3'], {'ha.a': HA_ON}),
-    'trial-nothing': (f'{HERE} {TRIAL} --set-does nothing {twice(48, TRY_TEMP)} --exit-after 65', ['is 8, left as it is', 'The number did not change'], {'ha.a': HA_ON}),
-    # it ends the app: not offered again, and what it was is on the screen
-    'trial-ends-it': (f'{HERE} {TRIAL} --set-does ends {twice(48, TRY_FAN)} --exit-after 65', ['[trial] fan: is 3, sets 4'], {'ha.a': HA_ON}),
-    'trial-left-out': (f'{HERE} {TRIAL} {twice(48, TRY_FAN)} --shot 50.5,a.png --exit-after 52', ['the app ended during it, and it was 2 before', 'Before it: level 2'], {'ha.a': HA_ON, 'trial-fan.txt': VERSION + b' 2'}, ['sim: Set']),
-    'trial-other-version': (f'{HERE} {TRIAL} {twice(48, TRY_FAN)} --exit-after 66', ['sets 3 back'], {'ha.a': HA_ON, 'trial-fan.txt': b'0.9.1-beta 2'}, ['ended during']),
-    # the car drives off: back at once. And all that is refused
-    'trial-drives-off': (f'{HERE} {TRIAL} --car-moves 30,90 --car-starts 51 {twice(48, TRY_FAN)} --exit-after 62', ['is 4, sets 3 back'], {'ha.a': HA_ON}),
-    'trial-driving': (f'{HERE} {TRIAL} --car-moves 30,90 {twice(48, TRY_FAN)} --exit-after 52', ['Only while the car stands'], {'ha.a': HA_ON}, ['sim: Set']),
-    'trial-one-tap': (f'{HERE} {TRIAL} --tap 48,{TRY_FAN} --tap 54.5,{TRY_FAN} --tap 54.8,{TRY_FAN} --exit-after 58', ['[choice] goes well'], {'ha.a': HA_ON}, ['sim: Set']),
-    'trial-early': (f'{HERE} {TRIAL} {twice(6, TRY_FAN)} --exit-after 10', ['Not ready'], {'ha.a': HA_ON}, ['sim: Set']),
-    'trial-ignition': (f'{HERE} {TRIAL} --ignition-off 40 {twice(48, TRY_FAN)} --exit-after 52', ['Only with the ignition on'], {'ha.a': HA_ON}, ['sim: Set']),
-    'trial-fan-off': (f'{HERE} {TRIAL} --choose 40,GetFanLevelFrontSetting,0 {twice(48, TRY_FAN)} --exit-after 52', ['level from 1 to 4'], {'ha.a': HA_ON}, ['sim: Set']),
-    'trial-fan-most': (f'{HERE} {TRIAL} --choose 40,GetFanLevelFrontSetting,5 {twice(48, TRY_FAN)} --exit-after 52', ['level from 1 to 4'], {'ha.a': HA_ON}, ['sim: Set']),
-    'trial-high': (f'{HERE} {TRIAL} --set-temperature 25 {twice(48, TRY_TEMP)} --exit-after 52', ['17 to 26.5'], {'ha.a': HA_ON}, ['sim: Set']),
-    'trial-lacks': (f'{HERE} {TRIAL} --no-export SetTempDriver {twice(48, TRY_TEMP)} --exit-after 54', ['the unit does not have it'], {'ha.a': HA_ON}, ['sim: Set']),
     # the buttons for Home Assistant. A gate needs a second tap, in time, and one that is no bounce; whatever goes wrong, it is sent once
     'button': (f'--state 0.3,4 --shot 1.5,a.png --tap 2,{LIGHT} --shot 3.5,b.png --exit-after 6', ['sent POST /api/services/light/toggle HTTP', '{"entity_id":"light.hall"}', '[ha] button 2: done'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['cover', '/api/states']),
     'button-ask': (f'--state 0.3,4 --tap 2,{GATE} --shot 2.8,a.png --tap 3.3,{GATE} --shot 4.6,b.png --exit-after 6', ['sent POST /api/services/cover/toggle HTTP', '{"entity_id":"cover.gate"}', '[ha] button 1: done'], {'ha.a': HA_OFF, 'buttons.a': BUTTONS}, ['light.hall"']),
@@ -215,22 +166,67 @@ SCENES = {
     'late-stood': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 17 --state 0.3,4 --exit-after 34', ['[ha] published'], OUT_ON, [LATE]),
     'lives': (f'{HERE} --state 0.3,4 --exit-after 72', ['"running_min":0', '"running_min":1'], {'ha.a': HA_ON}),
     # the log for Home Assistant: the run before from where it was, this one as it grows, also what was noted while the car was offline
-    'log': (f'{HERE} --car-moves 50,90 --state 0.3,4 --exit-after 34', ['sensor.volvo_log HTTP'], {**MORE, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 %d' % LONG_LOG.index(b'06:00:00 [x] line 5\r')}),
-    'log-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --state 0.3,4 --exit-after 34', ['[ha] published'], {**OUT_ON, 'run.txt': b'2', 'run-2.log': b'', 'log-sent.txt': b'2 0', 'find-done.txt': VERSION}),
+    'log': (f'{HERE} --car-moves 50,90 --state 0.3,4 --exit-after 34', ['sensor.volvo_log HTTP'], {'ha.a': HA_ON, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 %d' % LONG_LOG.index(b'06:00:00 [x] line 5\r')}),
+    'log-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --state 0.3,4 --exit-after 34', ['[ha] published'], {**OUT_ON, 'run.txt': b'2', 'run-2.log': b'', 'log-sent.txt': b'2 0'}),
     'log-refused': (f'{HERE} --log-status 400 --state 0.3,4 --exit-after 14', ['[ha] published'], {'ha.a': HA_ON}, ['publish failed']),
     # the log switched off: by the settings, by the stick, on the screen; and on again, when what was noted before is not sent
-    'log-off': (f'{HERE} --state 0.3,4 {OPEN_HA} --shot 2,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS, 'sensor.volvo_app HTTP', 'sensor.volvo_car_values HTTP'], {**MORE, 'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
+    'log-off': (f'{HERE} --state 0.3,4 {OPEN_HA} --shot 2,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS, 'sensor.volvo_app HTTP', 'sensor.volvo_car_values HTTP'], {'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
     'log-off-stick': (f'{HERE} --state 0.3,4 --exit-after 14', ['set up from the USB stick', 'sensor.volvo_log HTTP', GPS], {'UH1/CarToHa.txt': b'server = 127.0.0.1\ntoken = NEWTOKEN.a-b_c\nlog = no\n'}),
-    'log-off-tap': (f'{HERE} --state 0.3,4 {OPEN_HA} --tap 4,{LOG} --tap 5,{SAVE} --shot 6.5,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS], MORE),
-    'log-on-again': (f'{HERE} --state 0.3,4 {OPEN_HA} --tap 4,{LOG} --tap 5,{SAVE} --shot 6.5,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS], {**MORE, 'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
+    'log-off-tap': (f'{HERE} --state 0.3,4 {OPEN_HA} --tap 4,{LOG} --tap 5,{SAVE} --shot 6.5,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS], {'ha.a': HA_ON}),
+    'log-on-again': (f'{HERE} --state 0.3,4 {OPEN_HA} --tap 4,{LOG} --tap 5,{SAVE} --shot 6.5,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS], {'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
     # the other library: all of it, a unit that lacks a function, and one where asking ends the app
-    'fuel': (f'{HERE} --settings --state 0.3,4 --exit-after 42', ['[set] goes well', '"fuel_average":78,"fuel_now":-1,"fuel_unit":2,"speed_unit":0,"distance_unit":1,"temperature_unit":0,"temperature_driver":-5,"tyre_0":10,"tyre_1":11,"tyre_2":12,"tyre_3":13,"icon"'], MORE),
+    'fuel': (f'{HERE} --settings --state 0.3,4 --exit-after 42', ['[set] goes well', '"fuel_average":78,"fuel_now":-1,"fuel_unit":2,"speed_unit":0,"distance_unit":1,"temperature_unit":0,"temperature_driver":-5,"tyre_0":10,"tyre_1":11,"tyre_2":12,"tyre_3":13,"icon"'], {'ha.a': HA_ON}),
     'tyres': (f'{HERE} --settings --fuel 97,212,0,104 --state 0.3,4 {OPEN_CAR} --shot 34,a.png --exit-after 36', ['sensor.volvo_tyre_1 HTTP', '"state":2.60,', 'sensor.volvo_tyre_3 HTTP', '"state":2.65,', 'sensor.volvo_tyre_4 HTTP', 'sensor.volvo_fuel_last_km HTTP', '"state":21.2,'], {'ha.a': HA_ON}),
     'tyres-none': (f'{HERE} --settings --fuel 0,0,0,252 --state 0.3,4 --exit-after 36', ['[set] goes well', '"tyre_3":255'], {'ha.a': HA_ON}, ['volvo_tyre', 'volvo_fuel']),
     'fuel-less': (f'{HERE} --settings --no-export GetTirePressure --no-export GetTempDriver --state 0.3,4 --exit-after 36', ['misses ?GetTirePressure@APS', '"temperature_unit":0,"icon"'], {'ha.a': HA_ON}),
+    'fuel-not-early': (f'{HERE} --settings --state 0.3,4 --exit-after 19', ['[ha] published', '090d100000001a0c1b01102b15060000 sats=9'], {'ha.a': HA_ON}, ['[set] asks']),
+    # the oil level, a message of the car: after a stop, on the way, none, no library, and a listener that ends the app
+    'oil': (f'{HERE} --oil 8=150,14=150,20=148 --state 0.3,4 {OPEN_CAR} --shot 24,a.png --exit-after 34', ["[oil] the car's messages come", '[oil] goes well', '[oil] 150 is Some(75.0) per cent', 'sensor.volvo_oil_level HTTP', '"state":75.0,', '"after_a_stop":true', '"raw":148'], {'ha.a': HA_ON, 'trip.a': OLD_TRIP}),
+    'oil-on-the-way': (f'{HERE} --car-moves 50,90 --oil 12=151 --state 0.3,4 --exit-after 26', ['"state":75.5,', '"after_a_stop":false,"stood_min":null'], {'ha.a': HA_ON}),
+    'oil-no-reading': (f'{HERE} --oil 8=0,10=255 --state 0.3,4 --exit-after 20', ['[oil] 255 is None', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    'oil-no-library': (f'{HERE} --state 0.3,4 --exit-after 10', ['NDeviceLib.dll: error 126', '[oil] this unit does not have', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    'oil-ends-it': (f'{HERE} --oil 8=150 --oil-crash --state 0.3,4 --exit-after 12', ['[oil] listens'], {'ha.a': HA_ON, 'oil-tries.txt': VERSION + b' 2'}, ['[oil] goes well']),
+    'oil-left-out': (f'{HERE} --oil 8=150 --oil-crash --state 0.3,4 --exit-after 12', ['[oil] left out', '[ha] published'], {'ha.a': HA_ON, 'oil-tries.txt': VERSION + b' 3'}, ['[oil] listens']),
+    # what else the library for apps can be asked for: all four, no route, no answer, another library, one that ends the app
+    'unit': (f'{HERE} --unit 3,83123,41.5 --oil 48=150 --state 0.3,4 {OPEN_CAR} --shot 58,a.png --exit-after 66', ['[unit] power mode: [3]', '[unit] movement sensor: [-3, 12, 40]', '[unit] mileage: [90, 50, 83124]', '[unit] mileage: goes well',
+              'sim: the library gets the position too', 'sensor.volvo_power_mode HTTP', 'sensor.volvo_movement HTTP', 'sensor.volvo_nav_mileage HTTP', '"state":83124,', 'sensor.volvo_arrival HTTP', '"state":"2026-12-30 14:05","attributes":{"minutes_left":85,"distance_left":41.5,"distance_unit":1,"result":1',
+              '"power_mode":3,"movement":[-3, 12, 40]'], {'ha.a': HA_ON}),
+    'unit-no-route': (f'{HERE} --unit 0,0,0 --state 0.3,4 --exit-after 58', ['"state":"none","attributes":{"minutes_left":0,"distance_left":0.0', '"state":0,"attributes":{"icon":"mdi:power"'], {'ha.a': HA_ON}),
+    'unit-silent': (f'{HERE} --state 0.3,4 --exit-after 102', ['[unit] mileage: asks', '[unit] power mode: no answer yet', '[ha] published'], {'ha.a': HA_ON}, ['volvo_power_mode', 'volvo_movement', 'volvo_arrival', 'volvo_nav_mileage']),
+    'unit-another': (f'{HERE} --unit 3,83123,41.5 --unit-other --state 0.3,4 --exit-after 58', ['another library: no mileage', '[unit] mileage: this unit does not have', 'volvo_arrival HTTP'], {'ha.a': HA_ON}, ['volvo_nav_mileage']),
+    'unit-less': (f'{HERE} --unit 3,83123,41.5 --no-export RequestPowerModeStatus --state 0.3,4 --exit-after 58', ['[unit] power mode: this unit does not have', 'volvo_movement HTTP'], {'ha.a': HA_ON}, ['volvo_power_mode']),
+    'unit-ends-it': (f'{HERE} --unit 3,83123,41.5 --unit-crash arrival --state 0.3,4 --exit-after 58', ['[unit] arrival: asks'], {'ha.a': HA_ON, 'unit-tries.txt': VERSION + b' 0010'}, ['[unit] mileage: asks']),
+    'unit-left-out': (f'{HERE} --unit 3,83123,41.5 --unit-crash arrival --state 0.3,4 --exit-after 62', ['[unit] arrival: left out', 'volvo_nav_mileage HTTP'], {'ha.a': HA_ON, 'unit-tries.txt': VERSION + b' 0030'}, ['[unit] arrival: asks', 'volvo_arrival']),
+    # the other messages of the car, among them the VIN, which is nowhere to be seen; and the rest of the settings, with the equipment
+    'signals': (f'{HERE} --oil 8=150 --say 6,AD94,40E201 --say 6,AD95,7B --say 6,DB82,4E4F5653484F57 --say 7,AD93,0201 --say 7,5383,03 --say 7,B389,012C00 --say 7,A985,0E00 --say 7,AE9A,01 --say 7,AE86,680000 --say 7,B096,FF --say 7,A895,01 --say 7,A880,02 --say 7,AE92,03 --say 7,AE80,01 --say 7,AC81,0200 --say 7,A886,01 --say 20,5383,01 --state 0.3,4 {OPEN_CAR} --shot 24,a.png --exit-after 78',
+                ['[msg] AD94 total_distance: 40e201 (3 bytes)', 'sensor.volvo_odometer HTTP', '"state":123456,', 'sensor.volvo_supply_voltage HTTP', '"state":12.3,', 'sensor.volvo_door_lock HTTP', '"state":2,"attributes":{"cause":1,', 'sensor.volvo_car_speed HTTP', '"state":50,', 'binary_sensor.volvo_low_fuel HTTP', 'sensor.volvo_passenger_seat HTTP', 'sensor.volvo_windscreen_defroster HTTP', 'sensor.volvo_drive_mode HTTP', 'sensor.volvo_parking_brake HTTP', '"rear_seat_heat":"0200"', 'binary_sensor.volvo_rear_defroster HTTP', 'sensor.volvo_car_messages HTTP',
+                 '"total_distance":"40e201"', '[msg] 5383 gear_selector: 01'], {'ha.a': HA_ON}, ['4e4f56', '4E4F56', 'DB82', 'sent to the car', 'volvo_adblue']),
+    'more': (f'{HERE} --settings --choose 0,GetLanguage,7 --choose 0,GetSpeedAlertOneForRestrictedSettings,300 --choose 0,GetTowbarGuideline,0 --choose 0,GetChassisType,2 --state 0.3,4 --exit-after 85',
+             ['[more] settings: the unit has 161 of 161', '[more] settings: goes well', '[more] equipment: the unit has 137 of 137', '[more] equipment: goes well', 'sensor.volvo_more_settings HTTP', '"language":7', '"speed_alert_one_for_restricted_settings":300',
+              '"towbar_guideline":0', 'sensor.volvo_equipment HTTP', '"chassis_type":2', '"selective_catalytic_reduction":1'], {'ha.a': HA_ON}, ['GetProfileName', 'GetVINCurrent']),
+    'more-ends-it': (f'{HERE} --settings --more-crash GetChassisType --state 0.3,4 --exit-after 85', ['[more] settings: goes well', '[more] equipment: asks'], {'ha.a': HA_ON, 'equipment-tries.txt': VERSION + b' 1'}, ['[more] equipment: goes well']),
+    'more-left-out': (f'{HERE} --settings --more-crash GetChassisType --state 0.3,4 --exit-after 85', ['[more] equipment: left out', 'sensor.volvo_more_settings HTTP'], {'ha.a': HA_ON, 'equipment-tries.txt': VERSION + b' 2'}, ['[more] equipment: asks', 'volvo_equipment']),
+    # the voltage test: one tap sends nothing, two do, once; not while it drives, not before a message came; without an answer it is ended all the same
+    'voltage': (f'{HERE} --oil 8=150 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --shot 9,a.png --tap 10,{VOLT} --tap 11,{VOLT} --shot 20,b.png --exit-after 34',
+                ['sim: sent to the car D303 1000', 'sim: sent to the car D303 1001', 'sim: sent to the car D303 0900', 'sim: sent to the car D303 0901', '[volt] ended. First: 12.6 V. Second: 12.4 V', 'sensor.volvo_battery_voltage HTTP', '"state":12.6,', 'sensor.volvo_battery_voltage_2 HTTP'], {'ha.a': HA_ON}),
+    'voltage-one-tap': (f'{HERE} --oil 8=150 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --shot 11,a.png --exit-after 18', ["[oil] the car's messages come"], {'ha.a': HA_ON}, ['sent to the car', 'battery_voltage']),
+    'voltage-no-answer': (f'{HERE} --oil 8=150 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 34', ['sim: sent to the car D303 1001', 'sim: sent to the car D303 0901', '[volt] ended. First: no answer. Second: no answer'], {'ha.a': HA_ON}, ['battery_voltage']),
+    'voltage-drives': (f'{HERE} --car-moves 6,60 --oil 7=150 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 14,{VOLT} --tap 15,{VOLT} --exit-after 22', ['[volt] no. Only while the car stands'], {'ha.a': HA_ON}, ['sent to the car']),
+    'voltage-car-speed': (f'{HERE} --oil 8=150 --say 7,A985,0E00 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 18', ['[volt] no. Only while the car stands'], {'ha.a': HA_ON}, ['sent to the car']),
+    'voltage-no-messages': (f'{HERE} --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 18', ['[volt] no. Not yet: no messages'], {'ha.a': HA_ON}, ['sent to the car']),
+    'voltage-ends-it': (f'{HERE} --oil 8=150 --volts-crash --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 20', ['[volt] sends 10 00'], {'ha.a': HA_ON}, ['[volt] ended']),
+    # the heating of the rear window: on and, 15 seconds later, off again, whatever the car answers
+    'rear': (f'{HERE} --oil 8=150 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --shot 9,a.png --tap 10,{REAR} --tap 11,{REAR} --shot 13,b.png --shot 34,c.png --exit-after 36', ['[rear] sends on', 'sim: sent to the car A80A 01', '[rear] the car answers 1', 'sim: sent to the car A80A 00', '[rear] the car answers 0', 'It worked'], {'ha.a': HA_ON}, ['D303']),
+    'rear-one-tap': (f'{HERE} --oil 8=150 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --exit-after 18', ["[oil] the car's messages come"], {'ha.a': HA_ON}, ['sent to the car']),
+    'rear-no-answer': (f'{HERE} --oil 8=150 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --tap 11,{REAR} --exit-after 36', ['sim: sent to the car A80A 01', 'sim: sent to the car A80A 00', 'The car did not answer'], {'ha.a': HA_ON}, ['It worked']),
+    'rear-on-already': (f'{HERE} --oil 8=150 --say 7,A886,01 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --tap 11,{REAR} --exit-after 18', ['[rear] no. The rear window heating is on already'], {'ha.a': HA_ON}, ['sent to the car']),
+    'rear-drives': (f'{HERE} --car-moves 6,60 --oil 7=150 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 14,{REAR} --tap 15,{REAR} --exit-after 22', ['[rear] no. Only while the car stands'], {'ha.a': HA_ON}, ['sent to the car']),
+    'rear-ends-it': (f'{HERE} --oil 8=150 --rear-crash --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --tap 11,{REAR} --exit-after 20', ['[rear] sends on'], {'ha.a': HA_ON}, ['[rear] ended']),
+    'rear-left-out': (f'{HERE} --oil 8=150 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --tap 11,{REAR} --exit-after 20', ['[rear] no. The app ended during this test'], {'ha.a': HA_ON, 'rear-window-test.txt': VERSION + b' running'}, ['sent to the car']),
+    'voltage-left-out': (f'{HERE} --oil 8=150 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 20', ['[volt] no. The app ended during this test'], {'ha.a': HA_ON, 'voltage-test.txt': VERSION + b' running'}, ['sent to the car']),
     'fuel-none': (f'{HERE} --state 0.3,4 --exit-after 24', ['AppSettingLib.dll: error 126', '[ha] published'], {'ha.a': HA_ON}, ['fuel_']),
-    'fuel-ends-it': (f'{HERE} --settings --more-crash --state 0.3,4 --exit-after 32', ['asks AppSettingLib'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 1'}, ['[set] goes well']),
-    'fuel-left-out': (f'{HERE} --settings --more-crash --state 0.3,4 --exit-after 32', ['[set] left out', '[ha] published'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 2'}, ['asks AppSettingLib']),
+    'fuel-ends-it': (f'{HERE} --settings --settings-crash --state 0.3,4 --exit-after 32', ['asks AppSettingLib'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 1'}, ['[set] goes well']),
+    'fuel-left-out': (f'{HERE} --settings --settings-crash --state 0.3,4 --exit-after 32', ['[set] left out', '[ha] published'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 2'}, ['asks AppSettingLib']),
     # speed and heading from the position alone
     'drive': (f'{HERE} --car-moves 50,250 --state 0.3,4 {OPEN_CAR} --shot 8,a.png --exit-after 14', ['volvo_speed', '"state":250,', '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear']),
     'drive-slowly': (f'{HERE} --car-moves 6,0 --state 0.3,4 --exit-after 14', ['"state":6,', 'deg=0'], {'ha.a': HA_ON}),
@@ -238,29 +234,6 @@ SCENES = {
     'other-size': (f'{HERE} --car-size 900 --state 0.3,4 --exit-after 4', ['signals: 900 bytes', 'source: Car', GPS, '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear', ' car=']),
     'no-signals': (f'{HERE} --no-export GetInfo --state 0.3,4 --exit-after 4', ['misses ?GetInfo@', 'source: Car', GPS], {'ha.a': HA_ON}, ['volvo_gear']),
     'no-position': (f'{HERE} --no-export RequestGNSSData --state 0.3,4 --exit-after 4', ['source: Car', '[car] changed', 'sensor.volvo_log HTTP', 'sensor.volvo_app HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed']),
-    'more': (f'{HERE} --state 0.3,4 {OPEN_CAR} --exit-after 24', [f'{len(NAMES)} names, 3 to read', 'GetTirePressure@QVICIFCarSignal=f000f100f200f300', 'GetTirePressure@QVICIFCarSignal=f000f100f200c700',
-              'GetDoorOpen@QVICIFCarSignal=01000000', 'GetIgnition@QVICIFCarStat=03000000', 'goes well', '090d100000001a0c1b01102b15060000 sats=9'], MORE),
-    # what the unit's own files have names for. They are only read: it is an error to load them
-    'find': (f'{HERE} --state 0.3,4 --exit-after 46', ['[find] \\Windows\\PhysicalMemory.dll: attributes 80, ', ' bytes, 3 names', '[find] ?Map@CPhysicalMemory@@QAAPAXKK@Z PM_Close PM_Open',
-              '[find] \\SD1\\APS\\bin\\appsettinglib.dll: attributes 80, ', '[find] GetA GetB', 'and 100 more, on the stick only', '\\SD1\\APS\\VehicleFunction.exe: attributes 80, ', ' bytes, 5 names',
-              '[find] NotifyLowFuel VFDoorHandler VFFuelHandler VFHandler VFSpeedHandler', '[find] IPILib.dll: this unit does not have it', 'VFUNC_INFO: attributes 80, 6 bytes', '[find] done'],
-             {**MORE, 'Windows/PhysicalMemory.dll': library(['PM_Open', 'PM_Close', '?Map@CPhysicalMemory@@QAAPAXKK@Z']), 'SD1/APS/bin/appsettinglib.dll': library(MANY),
-              'SD1/APS/VehicleFunction.exe': HUB, 'SD1/VFUNC_INFO': b'SECRET', 'UH1/IPILib.dll': library(['OnTheStick'])}, ['OnTheStick', 'SECRET']),
-    'find-damaged': (f'{HERE} --state 0.3,4 --exit-after 26', ['PhysicalMemory.dll: attributes 80, 3002 bytes, has no list of names', 'shm.dll: attributes 80, cannot be read: 0', 'VFUNC_INFO: a folder with 2 things in it', '[find] done', '[ha] published'],
-                     {**MORE, 'Windows/PhysicalMemory.dll': b'MZ' + b'\xff' * 3000, 'Windows/shm.dll': b'', 'SD1/VFUNC_INFO/a': b'1', 'SD1/VFUNC_INFO/b': b'2'}),
-    'find-none': (f'{HERE} --state 0.3,4 --exit-after 26', ['[find] PhysicalMemory.dll: this unit does not have it', '[find] VehicleFunction.exe: this unit does not have it', '[find] done', '[ha] published'], MORE, ['.dll: attributes']),
-    # once for each version
-    'find-again': (f'{HERE} --state 0.3,4 --exit-after 24', ['[find] was done in a run before', '[ha] published'], {**MORE, 'find-done.txt': VERSION}, ['looks for']),
-    'find-new-version': (f'{HERE} --state 0.3,4 --exit-after 26', ['[find] looks for', '[find] done'], {**MORE, 'find-done.txt': b'0.9.3-beta'}, ['was done']),
-    # the library that is in the ROM: its names out of the app's own memory, in each of the two ways of reading
-    'find-loaded': (f'{HERE} --settings --rom {ROM_FILE} --state 0.3,4 --exit-after 40', ['as the app has it loaded: 2490 names; pages read ', ' and 0, not there', '[find] ?GetSpeedUnit@APS_UserDataSetting@@QAAEXZ ?GetFuelLevel@APS_Car@@QAAHXZ', '??0APS_UserDataSetting@@QAA@XZ AppSettingLib.dll', '[find] done', '[set] goes well', '[ha] published'], MORE, ['?Import@@', 'left out', 'on the stick only']),
-    'find-loaded-other-way': (f'{HERE} --settings --rom {ROM_FILE} --no-export ReadProcessMemory --state 0.3,4 --exit-after 40', ['as the app has it loaded: 2490 names; pages read 0 and ', '?GetFuelLevel@APS_Car@@QAAHXZ', '[find] done'], MORE),
-    'find-loaded-nothing': (f'{HERE} --settings --state 0.3,4 --exit-after 32', ['as the app has it loaded: 0 names; pages read 0 and 0, not there 1024', '[find] done', '[ha] published'], MORE),
-    'find-loaded-ends-it': (f'{HERE} --settings --rom {ROM_FILE} --rom-crash --state 0.3,4 --exit-after 32', ["looks for the unit's files"], {**MORE, 'find-tries.txt': VERSION + b' 1'}, ['[find] done', 'left out']),
-    'find-loaded-left-out': (f'{HERE} --settings --rom {ROM_FILE} --rom-crash --state 0.3,4 --exit-after 32', ['the loaded library is left out', '[find] done', '[ha] published'], {**MORE, 'find-tries.txt': VERSION + b' 2'}, ['as the app has it']),
-    'more-ends-it': (f'{HERE} --more-crash --state 0.3,4 --exit-after 16', ['asks GetIgnition@QVICIFCarStat'], {**MORE, 'more-tries.txt': VERSION + b' 1'}, ['goes well']),
-    'more-left-out': (f'{HERE} --more-crash --state 0.3,4 --exit-after 14', ['left out', '[ha] published'], {**MORE, 'more-tries.txt': VERSION + b' 2'}, ['[more] asks']),
-    'more-damaged': (f'{HERE} --state 0.3,4 --exit-after 14', ['has no list of names', '[ha] published'], {**MORE, 'Windows/QtVictoriaIF.dll': MORE['Windows/QtVictoriaIF.dll'][:0x420]}, ['asks']),
     'car-ends-it': (f'{HERE} --car-crash --state 0.3,4 --exit-after 4', [], {'car-tries.txt': b'1'}, ['source:']),
     'held-back': (f'{HERE} --car-crash --state 0.3,4 {OPEN_CAR} --shot 1.5,a.png --exit-after 4', ['source: HeldBack', 'first frame'], {'ha.a': HA_ON, 'car-tries.txt': b'2'}, ['_gps', '_speed', '_car_values']),
     'firewall-1': (f'{HERE} --firewall 1 --state 0.3,4 --exit-after 6', ['publish failed: Net(Connect(10013))', 'way 1', '[ha] published'], {'ha.a': HA_LAN}, ['way 2']),
@@ -342,10 +315,10 @@ def scene(name):
     no_car = [] if '--car ' in args else ['--without', 'qtvictoriaif.dll']
     p = subprocess.run([str(SIM), str(program / 'cartoha.exe'), '--id', '0x000000E7', '--sdk', str(SDK),
                         *no_car, '--root', str(d / 'root'), *args.split()],
-                       capture_output=True, text=True, timeout=90)
+                       capture_output=True, text=True, timeout=120)
     log = p.stdout + p.stderr
     (d / 'log.txt').write_text(log)
-    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'more-ends-it', 'fuel-ends-it', 'find-loaded-ends-it', 'choices-end-it', 'trial-ends-it') else 0))
+    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'fuel-ends-it', 'oil-ends-it', 'unit-ends-it', 'choices-end-it', 'more-ends-it', 'voltage-ends-it', 'rear-ends-it') else 0))
     bad += [f'no {t!r} in the log' for t in want if t not in log] + [f'{t!r} is in the log' for t in never if t in log]
     if name in SETTINGS:
         kept = max((f.read_bytes() for f in data.glob('ha.?')), key=lambda b: struct.unpack('<I', b[4:8]), default=b'')[16:]
@@ -364,13 +337,6 @@ def scene(name):
         told = lambda what: re.findall(rf'volvo_{what} HTTP.*?"state":"?(\w+)', log)
         if told('climate') != ['on', 'off', 'on']: bad.append(f'climate told: {told("climate")}')
         if name == 'climate' and told('fan') != ['1', '0', '3']: bad.append(f'fan told: {told("fan")}')
-    if name.startswith('trial'):
-        did = [(what, int(n), float(at)) for what, n, at in re.findall(r'sim: Set(\w+?)(?:Front\w+|Driver) (\d+) at ([\d.]+)', log)]
-        due = {'trial-fan': [4, 3], 'trial-temperature': [9, 8], 'trial-undone': [4], 'trial-nothing': [9], 'trial-ends-it': [4], 'trial-other-version': [4, 3], 'trial-drives-off': [4, 3]}.get(name, [])
-        if [n for _, n, _ in did] != due: bad.append(f'was set: {did}')
-        if len(due) == 2 and not (9.9 < did[-1][2] - did[0][2] < 10.6 if name != 'trial-drives-off' else did[-1][2] - did[0][2] < 6): bad.append(f'set back at the wrong time: {did}')
-        kept = (data / 'trial-fan.txt').read_bytes() if (data / 'trial-fan.txt').exists() else b'none'
-        if kept != {'trial-ends-it': VERSION + b' 3', 'trial-left-out': VERSION + b' 2'}.get(name, b'none'): bad.append(f'kept of the test: {kept}')
     if name == 'choices-end-it' and (data / 'choice-tries.txt').read_bytes() != VERSION + b' 2': bad.append('the try is not counted')
     if name in TRIES and (data / 'car-tries.txt').read_bytes() != TRIES[name]:
         bad.append(f'tries: {(data / "car-tries.txt").read_bytes()}')
@@ -380,10 +346,6 @@ def scene(name):
     bad += [f'{t} is in the app\'s own log' for t in ('51.477', '185320440', 'TESTTOKEN', 'NEWTOKEN', '192.168.1.50', '10.9.8.7', 'ha.example') if t in written]
     bad += [f'no {s}' for s in re.findall(r'\w+\.png', SCENES[name][0]) if not (d / s).exists()]
     bad += [f'{f} is not on the USB stick' for f in ('CarToHa.log', 'CarToHa-before.log') if name != 'car-ends-it' and not (d / 'root/UH1' / f).exists()]
-    if name in ('more', 'more-ends-it', 'more-left-out'):
-        kept = (data / 'more-tries.txt').read_bytes()
-        if kept != (b'well' if name == 'more' else VERSION + b' 2'):
-            bad.append(f'tries of more: {kept}')
     rounds = sum('[ha] published' in ln for ln in log.splitlines() if not ln.startswith('sim: sent'))    # a slow one is told in the log that is sent, too
     if name in ('often', 'seldom') and rounds != (4 if name == 'often' else 2):
         bad.append(f'sent {rounds} times')
@@ -397,7 +359,7 @@ def scene(name):
         if doors[-2:] != ['on', 'off']: bad.append(f'doors told: {doors}')
     if name in ('log', 'log-offline'):
         runs = [LONG_LOG[LONG_LOG.index(b'06:00:00 [x] line 5\r'):]] * (name == 'log') + [(data / 'run-3.log').read_bytes()]
-        left_out = r'^(\d\d:\d\d:\d\d )?(\[car\] (fix=|a little:|has )|\[ha\] (sending|published)|\[qt|\[more\] GetDriverDistraction@|\[tele\] .* gear=|\[ui\] .* frames in |$)'
+        left_out = r'^(\d\d:\d\d:\d\d )?(\[car\] (fix=|a little:|has )|\[ha\] (sending|published)|\[qt|\[tele\] .* gear=|\[ui\] .* frames in |$)'
         lines = [ln for r in runs for ln in re.sub(r'[^\x20-\x7e\n]', '?', r.decode('latin-1').replace('\r', '')).split('\n') if not re.search(left_out, ln)]
         lines = [re.sub(r'(\[car\] changed.*?) fix=.*', r'\1', ln) for ln in lines]
         if ' fix=' in text or 'kmh=' in text or '[car] changed car=' not in text: bad.append('the car lines in the log that was sent are not as they should be')
@@ -411,10 +373,10 @@ def scene(name):
         if '[ha] sending' not in whole:
             bad.append('the stick has no log')
         if name == 'log-off-tap':
-            if len(states) < 2 or states[-1] != 'off' or 'off' in states[:-1] or '[find]' in text:
+            if len(states) < 2 or states[-1] != 'off' or 'off' in states[:-1] or '[set] asks' in text:
                 bad.append(f'not the log and then off: {states}')
         elif name == 'log-on-again':
-            if len(states) < 2 or states[0] != 'off' or 'off' in states[1:] or '[x]' in text or 'first frame' in text or '[find]' not in text or 'first frame' not in whole:
+            if len(states) < 2 or states[0] != 'off' or 'off' in states[1:] or '[x]' in text or 'first frame' in text or '[set] asks' not in text or 'first frame' not in whole:
                 bad.append(f'not off and then only what is new: {states}')
         elif states != ['off'] or log.count('[ha] published') < 2 - (name == 'log-off-stick'):
             bad.append(f'the log is not off: {states}')
@@ -443,21 +405,20 @@ def scene(name):
         kept = {f.name: f.read_bytes() for f in (d / 'root/UH1').glob('*.log')}
         if [kept.get(f'CarToHa-before{n}.log') for n in ('', 2, 3, 4)] != [b'run 1', b'run 0', b'run 4', b'run 3'] or (data / 'run.txt').read_bytes() != b'2':
             bad.append(f'the runs before: {({k: v[:9] for k, v in kept.items()})}')
-    if name == 'more' and (d / 'root/UH1/CarToHa-names.txt').read_text().split() != sorted(NAMES):
-        bad.append('the names are not on the stick')
-    if name == 'find':
-        kept = (d / 'root/UH1/CarToHa-files.txt').read_text()
-        if any(n not in kept.split() for n in MANY + ['PM_Open', 'VFDoorHandler']) or 'SECRET' in kept:
-            bad.append('the names of the files are not on the stick')
-        if (data / 'find-done.txt').read_bytes() != VERSION:
-            bad.append('it is not kept that it was done')
-    if name == 'find-loaded' and not set(APS_NAMES) <= set((d / 'root/UH1/CarToHa-files.txt').read_text().split()):
-        bad.append('the names out of the memory are not on the stick')
-    if name in ('find-loaded-ends-it', 'find-loaded-left-out') and (data / 'find-tries.txt').read_bytes() != VERSION + b' 2':
-        bad.append('the tries are not counted')
+    if name == 'more-ends-it' and (data / 'equipment-tries.txt').read_bytes() != VERSION + b' 2': bad.append('the try is not counted')
+    if name == 'rear-ends-it' and (data / 'rear-window-test.txt').read_bytes() != VERSION + b' running': bad.append('it is not noted that the test ended the app')
+    if name == 'voltage-ends-it' and (data / 'voltage-test.txt').read_bytes() != VERSION + b' running': bad.append('it is not noted that the test ended the app')
+    if name == 'oil-ends-it' and (data / 'oil-tries.txt').read_bytes() != VERSION + b' 3':
+        bad.append('the try is not counted')
+    if name == 'unit-ends-it' and (data / 'unit-tries.txt').read_bytes()[-2:-1] != b'2':
+        bad.append('the try is not counted')
+    if name == 'unit-left-out' and (data / 'unit-tries.txt').read_bytes()[-2:-1] != b'3':
+        bad.append('what is left out is forgotten')
     if name == 'refused' and log.count(': way ') != 9:
         bad.append(f"asked {log.count(': way ')} times, not three rounds of three")
     if name == 'drive':
+        alone = len(re.findall(r'^\d\d:\d\d:\d\d \[car\] fix=', written, re.M))
+        if not 1 <= alone <= 2: bad.append(f'{alone} positions in the log, not one every ten seconds')
         sent = [int(v) for v in re.findall(r'volvo_speed .*?"state":(\d+),', log)]
         if not any(sent) or any(not 48 <= v <= 52 for v in sent):
             bad.append(f'speeds sent: {sent}, not about 50')
@@ -482,12 +443,12 @@ def pictures():
     tile.paste(bare, (8, 320, 756, 896))
     if len(tile.getcolors(1 << 20)) != 1:
         bad.append('something is drawn outside the tile')
-    # the full screen: three parts, closed at the start. Open, the list of car data has a value in each of its first lines
+    # the full screen: two parts, closed at the start. Open, the list of car data has a value in each of its first lines
     light = lambda p, x0, x1, y0, y1: any(min(p.getpixel((x, y))) > 180 for x in range(x0, x1) for y in range(y0, y1))
     a, b, c, d, e = (pic(f'parts/{n}.png') for n in 'abcde')
     for name, p in (('full', pic('full/a.png')), ('parts', a)):
-        if not light(p, 40, 300, 125, 155) or not light(p, 40, 300, 235, 262) or not light(p, 40, 300, 343, 370) or light(p, 20, 730, 425, 900):
-            bad.append(f'{name}: not three closed parts')
+        if not light(p, 40, 300, 125, 155) or not light(p, 40, 300, 235, 262) or light(p, 20, 730, 300, 900):
+            bad.append(f'{name}: not two closed parts')
     if not all(light(b, 550, 710, 328 + 39 * n - 14, 328 + 39 * n + 14) for n in range(14)):
         bad.append('the car data is not listed')
     if d.getpixel((18, 890)) == a.getpixel((18, 890)):
@@ -535,7 +496,6 @@ def pictures():
 only = sys.argv[3:]
 for old in [out / n for n in only] or [out]: shutil.rmtree(old, ignore_errors=True)
 if not only: certificates()
-ROM_FILE.write_bytes(ROM)
 with ThreadPoolExecutor(8) as pool:
     # the longest first, so that none is left over to run alone at the end
     order = sorted(only or SCENES, key=lambda n: -float(re.search(r'--exit-after ([\d.]+)', SCENES[n][0])[1]))

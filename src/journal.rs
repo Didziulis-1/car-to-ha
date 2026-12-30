@@ -41,7 +41,7 @@ fn begin() -> At {
 fn boring(line: &str) -> bool {
     let b = line.as_bytes();
     let s = if b.len() > 9 && b[2] == b':' && b[5] == b':' { line.get(9..).unwrap_or(line) } else { line };
-    ["[car] fix=", "[car] a little:", "[car] has ", "[ha] sending", "[qt", "[more] GetDriverDistraction@"].iter().any(|x| s.starts_with(x))
+    ["[car] fix=", "[car] a little:", "[car] has ", "[ha] sending", "[qt"].iter().any(|x| s.starts_with(x))
         || s.starts_with("[tele] ") && s.contains(" gear=")
         || s.starts_with("[ui] ") && s.contains(" frames in ")
         || s.strip_prefix("[ha] published after ").and_then(|s| s.split(' ').next()?.parse().ok()).is_some_and(|ms: u32| ms < 3000)
