@@ -91,7 +91,7 @@ pub fn news() -> bool {
     news
 }
 
-/// "0.9.12-beta 0100": how often each was begun without going well, in this version.
+/// "0.9.13-beta 0100": how often each was begun without going well, in this version.
 fn kept() -> [u8; 4] {
     let raw = unit::read(TRIES).unwrap_or_default();
     match raw.strip_prefix(format!("{} ", env!("CARGO_PKG_VERSION")).as_bytes()) {

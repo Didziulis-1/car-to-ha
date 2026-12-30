@@ -3,8 +3,9 @@
 //! unit keeps it, so the app has to be listening when it comes. It listens as the unit's own programs do, with an object of
 //! NDeviceLib.dll's, which host/victoria.cpp makes. Nothing is asked of the car, and nothing is sent to it.
 //!
-//! The number, the byte and the order of the message were read out of VehicleFunction.exe of a 3.0. Whether these messages come to
-//! this app at all is not known: it was not tried in a car yet. Should it end the app, or bring nothing, it is left out after three starts.
+//! The number and the byte were read out of VehicleFunction.exe of a 3.0; host/victoria.cpp opens the channel the same way the unit's
+//! own programs do. 0.9.12 got no messages in the car because it did not open it; 0.9.13 does. Should opening it end the app, or should
+//! no message come, it is left out after three starts.
 //!
 //! When to believe it, says Volvo's manual: on level ground, five minutes after the engine was switched off, and 30 km after oil was
 //! filled in. So a reading that came after a stop of five minutes is kept, and is not replaced by one from the way.

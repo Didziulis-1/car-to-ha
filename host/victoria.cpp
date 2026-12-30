@@ -243,14 +243,20 @@ int ihu_x_system_ask(void *const *functions, int32_t n, uint32_t *out)
 }
 
 /* ---- NDeviceLib.dll: the messages of the car. ----
- * QtVictoriaIF.dll needs this library itself, so it is loaded already, and it is QtVictoriaIF.dll that has the messages fetched.
- * The base class NSubCpuEventCallback puts each of its objects on the list of those that are called. It is nothing but a pointer to
- * its functions, two of them: the destructor, and the one that gets a message. That is how VehicleFunction.exe of a 3.0 uses it.
- * The object is never destroyed. */
+ * Reading the library itself (carved from the unit's own ROM, 2026-12-30) settled how this works:
+ *  - Constructing NSubCpuEventCallback stores the object's address in the library's single NSubCpuEvent::callback
+ *    pointer, so from then on the library calls our msg_on for each message. It is nothing but a pointer to its two
+ *    functions, the destructor and the one that gets a message. The object is never destroyed.
+ *  - But the channel to the second processor is opened only by NDeviceLibInitializer: the unit's own programs
+ *    (QtArbiter.exe, DIMManager.exe, Communication.exe) construct one, call Initialize() on it, and keep it alive for
+ *    the whole run. QtVictoriaIF.dll makes one as well but destroys it at once, so this app needs its own, long-lived
+ *    one. Without it no message comes at all -- that was 0.9.12's fault in the car (it planted the callback but never
+ *    opened the channel). So both are made here, the initializer kept in g_init_object, which is never destroyed. */
 static uint32_t g_msg_count;
 static int32_t  g_msg_oil = -1;
 static const void *g_msg_vtable[8];
 static uint32_t g_msg_object[64] __attribute__((aligned(8)));
+static uint32_t g_init_object[64] __attribute__((aligned(8)));
 
 /* The last of each of the messages that src/signals.rs wants: how long it was, and its first eight bytes. */
 struct Signal { uint32_t seq, len; uint8_t bytes[8]; };  /* seq: as g_gnss_seq */
@@ -330,13 +336,19 @@ int ihu_x_messages_listen(void)
     wchar_t w[32];
     void *dll = LoadLibraryW(widen("NDeviceLib.dll", w, 32));
     if (!dll) { ihu_log(L"[oil] NDeviceLib.dll: error %u", GetLastError()); return 0; }
-    void (*make)(void *) = (void (*)(void *))proc(dll, "??0NSubCpuEventCallback@@QAA@XZ");
-    if (!make) return 0;
+    void (*make)(void *)      = (void (*)(void *))proc(dll, "??0NSubCpuEventCallback@@QAA@XZ");
+    void (*init_make)(void *) = (void (*)(void *))proc(dll, "??0NDeviceLibInitializer@@QAA@XZ");
+    void (*init_go)(void *)   = (void (*)(void *))proc(dll, "?Initialize@NDeviceLibInitializer@@QAAXXZ");
+    if (!make || !init_make || !init_go) return 0;
+    /* First plant our callback, so the library has somewhere to call the moment the channel opens. */
     for (int i = 0; i < 8; i++) g_msg_vtable[i] = (const void *)gnss_other;
     g_msg_vtable[0] = (const void *)gnss_dtor;
     g_msg_vtable[1] = (const void *)msg_on;
     make(g_msg_object);
     g_msg_object[0] = (uint32_t)(uintptr_t)g_msg_vtable;
+    /* Then open the channel to the second processor and keep it open (g_init_object is static, never destroyed). */
+    init_make(g_init_object);
+    init_go(g_init_object);
     listens = true;
     return 1;
 }

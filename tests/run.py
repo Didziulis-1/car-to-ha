@@ -185,6 +185,8 @@ SCENES = {
     'oil-on-the-way': (f'{HERE} --car-moves 50,90 --oil 12=151 --state 0.3,4 --exit-after 26', ['"state":75.5,', '"after_a_stop":false,"stood_min":null'], {'ha.a': HA_ON}),
     'oil-no-reading': (f'{HERE} --oil 8=0,10=255 --state 0.3,4 --exit-after 20', ['[oil] 255 is None', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
     'oil-no-library': (f'{HERE} --state 0.3,4 --exit-after 10', ['NDeviceLib.dll: error 126', '[oil] this unit does not have', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    # the library is there but cannot open the channel (no NDeviceLibInitializer::Initialize): nothing is received
+    'oil-no-initializer': (f'{HERE} --oil 8=150 --no-export 0NDeviceLibInitializer --state 0.3,4 --exit-after 14', ['[oil] this unit does not have', '[ha] published'], {'ha.a': HA_ON}, ["[oil] the car's messages come", 'volvo_oil_level']),
     'oil-ends-it': (f'{HERE} --oil 8=150 --oil-crash --state 0.3,4 --exit-after 12', ['[oil] listens'], {'ha.a': HA_ON, 'oil-tries.txt': VERSION + b' 2'}, ['[oil] goes well']),
     'oil-left-out': (f'{HERE} --oil 8=150 --oil-crash --state 0.3,4 --exit-after 12', ['[oil] left out', '[ha] published'], {'ha.a': HA_ON, 'oil-tries.txt': VERSION + b' 3'}, ['[oil] listens']),
     # what else the library for apps can be asked for: all four, no route, no answer, another library, one that ends the app

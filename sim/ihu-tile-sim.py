@@ -134,7 +134,9 @@ class TileSim(S.Sim):
         if dll == VIC and self.o.car:
             return getattr(self, 'v_' + name.split('@@')[0].lstrip('?').replace('@', '_'), None) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
         if dll == DEV: return {'??0NSubCpuEventCallback@@QAA@XZ': self.d_make, '??0NSubCpuSystem@@QAA@XZ': self.d_sender,
-                                 '?SendCmd@NSubCpuSystem@@QAA?AW4NSUBCPU_SEND_RET@@KPAXK@Z': self.d_send}.get(name) if name[3:].split('@')[0] not in self.o.no_export else None
+                                 '?SendCmd@NSubCpuSystem@@QAA?AW4NSUBCPU_SEND_RET@@KPAXK@Z': self.d_send,
+                                 '??0NDeviceLibInitializer@@QAA@XZ': self.d_init_make,
+                                 '?Initialize@NDeviceLibInitializer@@QAAXXZ': self.d_init}.get(name) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
         if dll == APS:
             short = {'??0': 'make', '??1': 'unmake'}.get(name[:3]) or name.split('@')[0].lstrip('?')
             if short in self.o.no_export: return None
@@ -328,9 +330,18 @@ class TileSim(S.Sim):
         if this % 4: self.problem('the object for the messages is not aligned')
         if hasattr(self, '_listener'): self.problem('it listens twice')
         self.w32(this, 0xDEAD0000); self._listener = this; return this
+    # NDeviceLibInitializer: made once and Initialize()d, which is what opens the channel; the real library does nothing good
+    # until then, so no message comes before it. The app must plant the callback first, then open the channel.
+    def d_init_make(self, this, *_):
+        if hasattr(self, '_init'): self.problem('the initializer is made twice')
+        self._init = this; return this
+    def d_init(self, this, *_):
+        if getattr(self, '_init', None) != this: self.problem('Initialize is called on something other than the initializer object')
+        if not hasattr(self, '_listener'): self.problem('the channel is opened before the callback was planted')
+        self._opened = True; return 0
     def messages(self):
         """another message each second, and the oil level when --oil says so"""
-        if not hasattr(self, '_listener') or self.now() < getattr(self, '_next_message', 0): return
+        if not hasattr(self, '_listener') or not getattr(self, '_opened', False) or self.now() < getattr(self, '_next_message', 0): return
         self._next_message = self.now() + 1
         if self.o.oil_crash: raise S.GuestExit(5)
         due = [n for t, n in self.o.oil if t <= self.now()]
