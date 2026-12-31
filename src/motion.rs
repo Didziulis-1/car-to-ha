@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Speed and heading, worked out from how the position changes. What the car's library has for them is not known: the
-//! numbers that were taken for them showed 33 and 256 km/h in a parked car (IHU 3.0, 27 December 2026).
+//! numbers that were taken for them showed 33 and 256 km/h in a parked car (IHU 3.0, 27 December 2026). The car's own speed, which
+//! goes before this one where only a speed is shown or sent, comes with the navigation's mileage (src/probe.rs).
 
 use alloc::vec::Vec;
 

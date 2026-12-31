@@ -134,7 +134,7 @@ Over the internet the connection is `https`, and the server's certificate is che
   in [docs/victoria-telemetry.md](docs/victoria-telemetry.md): synchronous CarSignal data (gear, speed)
   and the GNSS callback (position, heading).
 - Publishes to Home Assistant with a long-lived access token: GPS as a `device_tracker` (so it shows on
-  the map), and speed and heading, worked out from the position, as sensors — `device_tracker.volvo_gps`,
+  the map), and speed and heading as sensors — `device_tracker.volvo_gps`,
   `sensor.volvo_speed`, `sensor.volvo_heading` (the `volvo` prefix is configurable). The gear is not sent yet.
 - Also sends the range (`sensor.volvo_range`), the driver's door
   (`binary_sensor.volvo_driver_door`), the trip (`sensor.volvo_trip_distance`, `sensor.volvo_trip_time`), when the car last came to
@@ -145,9 +145,10 @@ Over the internet the connection is `https`, and the server's certificate is che
   `which` has the names of those that are open; number 1 is the driver's, 2 the front passenger's, 3 behind the driver, 4 behind the passenger. And two average
   speeds of the car's own: of this trip, TA (`sensor.volvo_average_speed`), and over a long time, TM (`sensor.volvo_average_speed_long`).
 - Also sends the temperature that is set on the driver's side (`sensor.volvo_driver_temperature`, or `LO` and `HI`), and as a test whether the ignition is on
-  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how warm the air from the vents is (`sensor.volvo_vent_air`, only while the climate works). These are only read. By itself the app sets nothing in the car; one test button does, see *Rear window heating* below.
-- Also sends the fan (`sensor.volvo_fan`, 0 to 5) and the driver's seat heating (`sensor.volvo_seat_heat_driver`, 0 to 3), both 0 for off, and whether the climate works
+  (`binary_sensor.volvo_ignition`; off for a few seconds only is told too) and how fast the air is blown out of the vents (`sensor.volvo_vent_air`, unit not known, only while the climate works). These are only read. By itself the app sets nothing in the car; the test buttons do, see *Test in the car* below.
+- Also sends the fan (`sensor.volvo_fan`, 0 to 6) and the driver's seat heating (`sensor.volvo_seat_heat_driver`, 0 to 3), both 0 for off, and whether the climate works
   (`binary_sensor.volvo_climate`; it is off too while a door is open for more than about five seconds). There is nothing yet that tells whether the engine runs.
+- Also sends whether it is day or night for the car (`sensor.volvo_day_or_night`), and how many satellites the position came from (`sensor.volvo_satellites`).
 - Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`: front left, front right, rear left, rear right) and the fuel use of about the last
   kilometre (`sensor.volvo_fuel_last_km`, a test), if the unit gives them.
 - Shows the oil level in per cent (`sensor.volvo_oil_level`) and the warning that there is little fuel (`binary_sensor.volvo_low_fuel`), both tests and not tried in a car yet. The car tells them only
@@ -164,9 +165,18 @@ Over the internet the connection is `https`, and the server's certificate is che
 - Asks the unit for four more things, all tests and not tried in a car yet, handed on as they come: the mileage that the navigation has (`sensor.volvo_nav_mileage`; compare it with
   the driver display), when one arrives (`sensor.volvo_arrival`, `none` without a route), the power mode (`sensor.volvo_power_mode`: 0, 1 or 3, meaning unknown) and the movement sensor
   (`sensor.volvo_movement`: yaw, roll and pitch, likely how fast the car turns). The first two need Volvo's navigation.
-- **Rear window heating (test)**, on the page *Buttons*, under *Test in the car*: two taps switch the heating of the rear window on, and off again after 15 seconds. It shows whether the app can switch
-  anything in the car, and is not tried in a car yet. The app gets no answer, so watch the lamp of the heating. Only while the car stands. If the app ends during the test, the heating may stay on: switch
-  it off with the car's own button. This test is the only thing the app sends towards the car.
+- **Climate**, on the page *Buttons*: the heating of the rear window, the mirrors and the windscreen, the fan up and down, recirculation, and where the air goes. All were tried in a car, a 3.0 of 2019; what your
+  car does not have does nothing. One tap switches, and what is on is lit. Switching on or changing something needs a standing car, switching off does not. The app switches a heating off after 10 minutes. If the app ends before that, it does not: then use the car's own button. The car's own
+  screen does not follow what the app sends. From Home Assistant they work with nine more *Button* helpers, `Car to HA` and then `rear window`, `mirrors`, `windscreen`, `fan down`, `fan up`, `recirculation`, `air floor`,
+  `air vents` or `air windscreen`; `sensor.volvo_climate_buttons` tells what the app has switched on.
+- **Test in the car**, on the same page: what is not clear yet, the heating of the two front seats, the driver's temperature, air conditioning and automatic air. Two taps begin one, only while the car stands, one at a
+  time. After one or two minutes it is put back, or at once with a third tap. If the app ends during a test, it may stay as it is: use the car's own button. The app sends nothing else to the car's side of the unit.
+- **Text, voice and sound**, on the same page, all tried in a car: a text on the driver display, where the name of the song stands; a message that the unit's own voice reads aloud; and one of
+  eleven short sounds of the unit. Two taps test one, only while the car stands.
+  Each that was tested once in the car can then come from Home Assistant too, also during a drive. For that make these helpers: two *Text* ones, `Car to HA text` and `Car to HA message`, a *Number*, `Car to HA sound`
+  from 1 to 11, and three *Button* ones with the same three names. Pressing a button sends what stands beside it. The app looks each time it sends, so it can take half a minute; what is older than five minutes is
+  not done any more. `sensor.volvo_from_ha` says what became of the last one. The voice speaks the language that the unit is set to, where it has that one.
+- The speed (`sensor.volvo_speed`) is the car's own, as its navigation has it, in km/h; where that does not come, it is worked out from the position. Its attribute `source` says which, `car` or `gps`.
 - `sensor.volvo_more_settings` and `sensor.volvo_equipment` have 161 more things that are set and 137 about how the car is equipped, as plain numbers whose meaning is mostly not known. Names, accounts
   and the VIN are left out on purpose.
 - Where the car was while it was offline is sent once there is a connection again, up to an hour of driving: `sensor.volvo_gps_late`, whose state is the time

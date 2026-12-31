@@ -35,22 +35,23 @@ component Acts inherits Rectangle {
     property <length> each: 58px;
     property <length> wide: (self.width - (root.columns - 1) * root.gap) / root.columns;
     height: ceil(root.list.length / root.columns) * (root.each + root.gap) - root.gap;
-    for act[i] in root.list: Rectangle {
+    for act[i] in root.list: button := Rectangle {
+        property <bool> lit: act.how == 1 || act.how == 5;
         x: mod(i, root.columns) * (root.wide + root.gap);
         y: floor(i / root.columns) * (root.each + root.gap);
         width: root.wide;
         height: root.each;
         border-radius: 14px;
-        background: act.how == 1 ? Theme.accent : touch.pressed ? Theme.track : root.face;
+        background: button.lit ? Theme.accent : touch.pressed ? Theme.track : root.face;
         border-width: 1px;
-        border-color: act.how == 1 ? Theme.accent : Theme.track;
+        border-color: button.lit ? Theme.accent : Theme.track;
         VerticalLayout {
             padding-left: 8px;
             padding-right: 8px;
             spacing: 2px;
             alignment: center;
-            Text { text: act.name; color: act.how == 1 ? Theme.on-accent : Theme.text; font-size: 17px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
-            if act.note != "": Text { text: act.note; color: act.how == 1 ? Theme.on-accent : Theme.dim; font-size: 13px; horizontal-alignment: center; overflow: elide; }
+            Text { text: act.name; color: button.lit ? Theme.on-accent : Theme.text; font-size: 17px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
+            if act.note != "": Text { text: act.note; color: button.lit ? Theme.on-accent : Theme.dim; font-size: 13px; horizontal-alignment: center; overflow: elide; }
         }
         touch := TouchArea { clicked => { root.tapped(i); } }
     }
@@ -231,10 +232,19 @@ export component Main inherits Window {
             if State.trouble != "": Text { text: State.trouble; color: Theme.text; font-size: 14px; wrap: word-wrap; }
         }
         Section {
+            title: "Climate";
+            Text { height: 48px; text: State.climate-text; color: Theme.text; font-size: 13px; wrap: word-wrap; overflow: elide; }
+            Acts { list: State.climate; columns: 3; face: Theme.page; tapped(i) => { State.climate-press(i); } }
+        }
+        Section {
+            title: "Text, voice and sound";
+            Text { height: 48px; text: State.said; color: Theme.text; font-size: 13px; wrap: word-wrap; overflow: elide; }
+            Acts { list: State.says; columns: 3; face: Theme.page; tapped(i) => { State.try-say(i); } }
+        }
+        Section {
             title: "Test in the car";
-            note: "This sends to the car: only while parked, and after a second tap.";
-            Acts { list: State.tests; columns: 1; face: Theme.page; tapped(i) => { State.try-out(i); } }
-            if State.tested != "": Text { text: State.tested; color: Theme.text; font-size: 14px; wrap: word-wrap; }
+            Text { height: 48px; text: State.tested; color: Theme.text; font-size: 13px; wrap: word-wrap; overflow: elide; }
+            Acts { list: State.tests; columns: 3; face: Theme.page; tapped(i) => { State.try-out(i); } }
         }
     }
     if root.full && State.page == 1: Page {

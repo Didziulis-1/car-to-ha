@@ -249,6 +249,49 @@ Tried with 0.9.9 in a car, parked:
 * Such a number needs no new version of the app any more: `src/list.rs` takes lines from Home Assistant, untried in a car. See below.
 * The full screen has three pages, Buttons, Car and Settings. A short drag no longer throws a page to its end when the unit is busy.
 
+## New in 0.9.15
+
+* Tests that send (`src/controls.rs`, `[control] ...` in the log), in place of the one for the rear window, which was tried in a car on 31 December 2026: it went on, and off after 15 seconds. The others are
+  untried. Their commands were read out of `VehicleFunction.exe` of a 3.0, which asks what the car has just before it sends some of them:
+
+  | What | Command | Bytes |
+  |---|---|---|
+  | rear window, mirrors, windscreen, heating | A80A, A80B, A807 | 0 or 1. The second goes with the first; before the third it asks `GetHeatedWindscreen` |
+  | seat heating | A804 | level 0 to 3, seat. 0 and 1 are the front ones (`GetHeatedFrontSeats`), most likely driver and passenger with the wheel on the left |
+  | driver's temperature | A103 | 4 to 24 for 17 to 27 degrees, 0, side 0 |
+  | fan | A105 | 0, 9 to 14 for level 0 to 6; with `GetHvacVariants` 6 other numbers, not used here |
+  | where the air goes | A801 | from the sum of 1 floor, 2 vents, 4 windscreen, 0 for automatic: 7, 0, 1, 4, 2, 3, 5, 6 |
+  | air conditioning; the greatest defrosting (then taken for the automatic climate) | A101; A806 | 0 or 1 |
+  | recirculation | A802 | 2 for on, 0 for off |
+
+* `host/victoria.cpp` makes these bytes itself and sends no others. Where the setting can be read, it is read before, to put it back, and after, to say whether it changed.
+* Bytes 10 and 11 are how fast the air is blown, not how warm it is: they rise and fall gently after the fan is set higher or lower. `sensor.volvo_vent_air` has no unit any more.
+
+## New in 0.9.16
+
+Tried in a car on 31 December 2026: all of it works.
+
+* The speed that comes with the navigation's mileage (`src/probe.rs`, `[unit] speed: ...` in the log). It came once for each start only, always 0. `QtArbiter.exe` keeps a list of the programs that want it, asks the
+  navigation only for the first of them, and passes over one that asks again. So while the car drives, the app lets go of it (`RequestNotificationSetCarStat` with 0) and a second later asks anew (1), every ten
+  seconds. It is a whole number of two bytes with a sign, not converted on its way; its unit is not known. If another program wants it as well, asking anew does nothing.
+* Asking the navigation itself through `IPILib.dll`, as `AndroidAuto.exe` does, is left out on purpose: the queue of a listener holds one message, and if this app ended while it listens, the navigation would wait up
+  to three seconds for each until the unit restarts.
+* Text, voice and sound (`src/say.rs`, `[say] ...` in the log), by functions of `QtVictoriaIF.dll`: `QVICIFBuiltInDIM::RequestSetNowPlayingInfo`, `QVICIFBuiltInSpeech` (start with a language, read, end) and
+  `QVICIFBuiltInSystemUI::RequestPlaySystemSound`, of which `QtArbiter.exe` takes the types 1 to 11. What was tested is in `say-test.txt`: one during which the app ended is left out in that version, and
+  Home Assistant can use only what went well once. The text that was sent is never in the log, only how long it is.
+
+## New in 0.9.17
+
+What a drive and the tests in a car showed on 31 December 2026, and what came of it.
+
+* The speed beside the navigation's mileage is in whole km/h and comes on its own during a drive, so it is the main speed now, and the position's stands in for it when none came for five seconds. The app lets go of it
+  and asks anew only if none came for 30 seconds of a drive.
+* These worked and are normal buttons now (`src/climate.rs`, `[climate] ...` in the log): A80A, A80B, A807, A105, A801 and A802. The unit's stored settings do not follow them, so the app remembers what it sent, until the
+  car's own reading changes. The unit's program sends 0 for a heating when the car tells that it has ended; as the app does not hear that, it sends 0 itself after 10 minutes.
+* A806 is **not** the automatic climate, as 0.9.15 and 0.9.16 had it, but the greatest defrosting: their test ended with it switched on. The app cannot send A806 with 1 any more. There is no one command for the automatic
+  climate: the unit's program sends A801 with 7, A806 with 0, and what else is needed. The test *Automatic air* sends these two.
+* A101, A103 and A804 did nothing that was noticed, although `VehicleFunction.exe` sends the very same bytes. So their tests last longer now, and change more.
+
 ### The list of more numbers
 
 In Home Assistant, *Settings*, *Devices & services*, *Helpers*, *Create helper*, *Dropdown*, with the name `Car to HA list`. Its first option is `car-to-ha-list 1`, each further one is a line. The app asks for it when it

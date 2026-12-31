@@ -53,6 +53,21 @@ LISTS = {'good': ['car-to-ha-list 1', f'x_days | Days, listed | d | {SERVICE} 30
          'broken': ['car-to-ha-list 1', 'x_a | too | short', f'speed | Speed | - | {OIL} 1C0 | u8', f'x_b | B "quoted" | - | {OIL} 1C0 | u8', 'x_c | C | - | nk.exe | 1000=1 1004=2 1008=3 | 10 | u32', 'x_d | D | - | diag.exe | 1000=1 | 10 | u32',
                     f'x_e | E | - | {OIL} zz | u8', f'x_f | F | - | {OIL} 1C3 | u16', f'x_g | G | - | {OIL} 1C0 | bool', f'range | Range | - | {OIL} 1C0 | u8', f'x_ok | Good one | - | {OIL} 1C0 | u8', f'x_ok | Again | - | {OIL} 1A8 | u8']}
 
+# with --say-answer NAME: answers for src/say.rs that are not as they should be. Nothing in them may be acted on, but for "controls"
+SAY_FIRST = 'car-to-ha-say 1'
+SAY_ANSWERS = {name: b if isinstance(b, bytes) else '\n'.join(b).encode() for name, b in {
+    'nothing': b'', 'junk': b'\xff\xfe\x00|\x80|||\n\n|', 'page': ['<!DOCTYPE html>', '<html>|||</html>', 'end'],
+    'newer': ['car-to-ha-say 2', 'sound|n1|5|7', 'end'], 'cut': [SAY_FIRST, 'sound|n2|5|7'],
+    'few': [SAY_FIRST, 'sound', 'sound|n3', 'sound|n4|5', '||||', '', 'end'], 'age': [SAY_FIRST, 'sound|n5|soon|7', 'text|n6||Astray', 'message|n7|99999999999999999999|Astray', 'end'],
+    'number': [SAY_FIRST, 'sound|n8|5|12', 'end'], 'number-0': [SAY_FIRST, 'sound|n9|5|0', 'end'], 'number-none': [SAY_FIRST, 'sound|n10|5|', 'end'], 'number-word': [SAY_FIRST, 'sound|n11|5|unknown', 'end'],
+    'climate': [SAY_FIRST, 'climate', 'climate|n13', 'climate|n14|5', 'climate||5|rear_window', 'climate|n15|soon|rear_window', 'climate|n16|5|', 'end'],
+    'other': [SAY_FIRST, 'horn|n12|5|7', 'end'], 'no-key': [SAY_FIRST, 'sound||5|7', 'end'],
+    'controls': [SAY_FIRST, 'text|c1|5|Ring\x07the\tbell', 'end']}.items()}
+# the buttons for the climate, in the order of src/climate.rs; and one that there is not
+CLIMATE = 'rear_window', 'mirrors', 'windscreen', 'fan_down', 'fan_up', 'recirculation', 'air_floor', 'air_vents', 'air_windscreen', 'seat_heating'
+SAY_CLASSES = 'QVICIFBuiltInSystemUI', 'QVICIFBuiltInSpeech', 'QVICIFBuiltInDIM', 'QVICIFHUInfo'      # only there with --says
+SPEECH_GOES = 0                                          # what the library says to a start when it goes; 1: it does not, or no longer. A read is answered with 0, 1 or 2
+
 
 class TileSim(S.Sim):
     def __init__(self, o):
@@ -78,6 +93,10 @@ class TileSim(S.Sim):
         self.problems.append(s)
         print('sim: PROBLEM', s)
 
+    def GetTickCount(self, *_):
+        """the app's clock; with --clock-jump it is ahead of all the times that are given to this program"""
+        return int((self.now() + sum(s for t, s in self.o.clock_jump if t <= self.now())) * 1000)
+
     # ---- threads ----
     def stub(self, dll, name):
         a = super().stub(dll, name)
@@ -95,6 +114,8 @@ class TileSim(S.Sim):
         if self.error: raise S.SimError(self.error)
         if self.exit_code is not None: raise S.GuestExit(self.exit_code)      # a second thread ended the program
         self.fixes()
+        self.nav()
+        while self.laters and self.laters[0][0] <= self.now(): self.laters.pop(0)[2]()
         if wait > 0: self.rest(wait)
         super().pump()
 
@@ -144,6 +165,7 @@ class TileSim(S.Sim):
             return self.qt_next
         if dll == 'ws2.dll':                             # the app's winsock loopback (see ws2_* below)
             return self.o.real_net and getattr(self, 'net_' + name, None) or getattr(self, 'ws2_' + name, None)
+        if dll == VIC and self.o.car and not self.o.says and self.of_say(name): return None
         if dll == VIC and self.o.car:
             return getattr(self, 'v_' + name.split('@@')[0].lstrip('?').replace('@', '_'), None) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
         if dll == DEV: return {'??0NSubCpuSystem@@QAA@XZ': self.d_sender, '?SendCmd@NSubCpuSystem@@QAA?AW4NSUBCPU_SEND_RET@@KPAXK@Z': self.d_send,
@@ -261,6 +283,7 @@ class TileSim(S.Sim):
             if b'car_to_ha_list' in rest[:n]:
                 name = next((v for t, v in reversed(self.o.list) if t <= self.now()), None)
                 body = '\n'.join(LISTS[name] + ['end']).encode() if name else b''
+            if head.startswith(b'POST /api/template') and b'car_to_ha_message' in rest[:n]: body = self.say_answer()
             print('sim: sent', (head + b' |  | ' + rest[:n]).decode().replace('\r\n', ' | '))
             so['in'] = rest[n:]
             if action and self.o.services == 1: continue
@@ -393,7 +416,7 @@ class TileSim(S.Sim):
         self.w32(to, memory[at] & 0xFFFFFFFF); self.w32(got, 4)
         return 1
 
-    # ---- NDeviceLib.dll, with --sender: for the test that sends. The channel has to be opened first ----
+    # ---- NDeviceLib.dll, with --sender: for the tests that send. The channel has to be opened first ----
     def d_init_make(self, this, *_):
         if hasattr(self, '_init'): self.problem('the initializer is made twice')
         self._init = this; return this
@@ -402,13 +425,30 @@ class TileSim(S.Sim):
         self._channel = True; return 0
     def d_sender(self, this, *_): self.wr(this, b'\x5E' * 8); self._sender = this; return this
     def d_send(self, this, number, data, n, *_):
-        what = self.rd(data, n) if n == 1 else b''
+        what = self.rd(data, n) if 1 <= n <= 4 else b''
         print(f'sim: sent to the car {number:X} {what.hex()}')
         if this != getattr(self, '_sender', None): self.problem('a command is sent with something else than the object')
         if not hasattr(self, '_channel'): self.problem('a command is sent before the channel was opened')
-        if number != 0xA80A or what not in (b'\0', b'\1'): self.problem('this is never to be sent')
-        if self.o.rear_crash: raise S.GuestExit(5)
-        return 1 if what == b'\0' and self.o.rear_stuck else 0
+        two, one = (b'\0', b'\1'), lambda *v: tuple(bytes([x]) for x in v)
+        # A806 01 is the greatest defrosting: only ever switched off
+        may = {0xA80A: two, 0xA80B: two, 0xA807: two, 0xA101: two, 0xA806: one(0), 0xA802: one(0, 2), 0xA801: one(*range(8)), 0xA105: one(0, *range(9, 15)),
+               0xA804: tuple(bytes([v, seat]) for v in range(4) for seat in (0, 1)), 0xA103: tuple(bytes([v, 0, 0]) for v in range(4, 25))}
+        if what not in may.get(number, ()): self.problem('this is never to be sent')
+        if self.o.send_crash: raise S.GuestExit(5)
+        self.sent += 1
+        if self.sent >= self.o.send_refused_from: return 1
+        if self.o.obeys:                                     # what it is set to can be read then
+            say = lambda name, v: self.o.choose.append((0, name, v))
+            if number == 0xA804 and what[1] == 0: say('GetSeatHeatDriverSetting', what[0])
+            elif number == 0xA105: say('GetFanLevelFrontSetting', max(what[0] - 8, 0))
+            elif number == 0xA101: say('GetAirconditionerSetting', what[0])
+            elif number == 0xA802: say('GetManualRecircSetting', what[0] // 2)
+            elif number == 0xA103: self.o.set_temperature = what[0]
+            elif number == 0xA801:
+                to = [7, 0, 1, 4, 2, 3, 5, 6].index(what[0])
+                for i, name in enumerate(('GetAirDistFloorSetting', 'GetAirDistVentSetting', 'GetAirDistDefrostSetting')): say(name, to >> i & 1)
+        return 0
+    sent = 0
     # ---- the rest of QtVictoriaIF.dll: with --unit it answers, without it is there and says nothing ----
     def call(self, function, *args):
         """the app's function, with more than the four words that the loop hands over: a struct by value lies on the stack"""
@@ -461,11 +501,36 @@ class TileSim(S.Sim):
             self.call(self.function_of(self._stat_cb, 2), self._stat_cb, 0xABCDEF00 | (self.o.unit[2] > 0), *when, 0xDEADBEEF, *struct.unpack('<2I', struct.pack('<d', self.o.unit[2])), 1, 0)
         return 0
     def v_RequestNotificationSetCarStat_QVICIFCarStat(self, this, on, *_):
-        if on != 1: self.problem(f'the position is asked for with {on}')
-        if self.asked('mileage'):
-            me = self._image + 0x82C1C                    # as the library is called: a head of three words, direction, speed, mileage, place
-            for n in (0, 1): self.call(self.function_of(me, 5), me, 0x70000000, 1, 0, 90, 50, self.o.unit[1] + n, 11, 22)
+        if on not in (0, 1): self.problem(f'the position is asked for with {on}')
+        if not self.asked('mileage'): return 0
+        if not on: self.asked('speed')
+        was, first = getattr(self, '_told', None), not hasattr(self, '_told')
+        if not on and not was: self.problem('the position is stopped before it was asked for')
+        self._told = on
+        if not on or was: return 0                         # asked for again without a stop before: nothing comes, as from QtArbiter
+        if first: self.nav_say(0, self.o.unit[1])          # it came at the start in the car, with a speed of 0
+        else:
+            self.nav_anew = True
+            print('sim: the position is asked for anew')
+        self.nav_say(self.nav_speed() or 0, self.o.unit[1] + 1)
+        self.next_nav = self.now() + 1
         return 0
+    nav_anew, next_nav = False, 0
+    def nav_say(self, speed, mileage):
+        """as the library is called: a head of three words, direction, speed, mileage, place"""
+        me = self._image + 0x82C1C
+        self.call(self.function_of(me, 5), me, 0x70000000, 1, 0, 90, speed, mileage, 11, 22)
+    def nav_speed(self):
+        """whole km/h; None: nothing comes, as from a car that stands. When it stops, the 0 still comes for three seconds: a guess"""
+        given = max((x for x in self.o.nav_speed if x[0] <= self.now()), default=None)
+        if given: return int(given[1])
+        if self.o.car_moves[0] and self.o.car_starts <= self.now() < self.o.car_stops + 3: return round(self.o.car_moves[0]) if self.now() < self.o.car_stops else 0
+    def nav(self):
+        """what comes with the navigation's mileage, about every second while the car drives"""
+        if not getattr(self, '_told', 0) or self.now() < self.next_nav: return
+        self.next_nav = self.now() + 1
+        if self.now() >= self.o.nav_quiet and not self.nav_anew or (speed := self.nav_speed()) is None: return
+        self.nav_say(speed, self.o.unit[1] + 1)
     def fixes(self):
         """a position every second, from a car that stands or goes straight on"""
         if self.now() < getattr(self, 'next_fix', 1e9): return
@@ -484,6 +549,142 @@ class TileSim(S.Sim):
     def v_RequestGNSSData_QVICIFLocation(self, this, on, *_):
         self.next_fix = 0
         return 0xABCD01
+
+    # ---- for src/say.rs, with --says: the driver display, a message read aloud, a short sound. They check what must hold ----
+    laters, later_n = [], 0
+    def in_a_while(self, seconds, do):
+        self.later_n += 1
+        self.laters = sorted(self.laters + [(self.now() + seconds, self.later_n, do)])
+    def of_say(self, name): return any(f'@{c}@@' in name for c in SAY_CLASSES)
+    def say_answer(self):
+        """what Home Assistant has for them now. The age of a press goes on"""
+        t = self.now()
+        line = max((at for at, _ in self.o.say if at <= t), default=-1)
+        bad = max((x for x in self.o.say_answer if x[0] <= t), default=None)
+        if bad and bad[0] > line: return SAY_ANSWERS[bad[1]]
+        have = {}
+        for at, text in sorted(self.o.say, key=lambda x: x[0]):
+            kind, key, age, what = text.split('|', 3)
+            if at <= t: have[(kind, what) if kind == 'climate' else kind] = f'{kind}|{key}|{int(age) + int(t - at)}|{what}'      # each of the climate's is a button of its own
+        return '\n'.join([SAY_FIRST, *(have[k] for k in ('text', 'message', 'sound', *(('climate', c) for c in CLIMATE)) if k in have), 'end']).encode() if have else b''
+    def say_make(self, name):
+        objects = self.__dict__.setdefault('_says', {})
+        if name not in objects: objects[name] = [self.alloc(16), False]; print(f'sim: {name} is made')
+        return objects[name][0]
+    def say_ready(self, name): self._says[name][1] = True; return 0
+    def say_used(self, name, this):
+        at, ready = getattr(self, '_says', {}).get(name, (None, False))
+        if this != at: self.problem(f'{name}: called with something else than the object')
+        if not ready: self.problem(f'{name}: used before Initialize')
+    def say_done(self, what):
+        """a bool: the rest is rubbish"""
+        if what in self.o.says_crash: raise S.GuestExit(5)
+        return 0xABCDEF00 | (what not in self.o.says_refuse)
+    def said(self, at, length):
+        """a text as the library gets it: the length counts its final 0"""
+        if not at: self.problem('a text is a null pointer'); return ''
+        raw = self.rd(at, length)
+        if not raw.endswith(b'\0'): self.problem(f'the length {length} does not count the final 0')
+        raw = raw.removesuffix(b'\0')
+        if b'\0' in raw: self.problem(f'the length {length} is more than the text has')
+        try: text = raw.decode()
+        except UnicodeDecodeError: self.problem(f'a text is not whole UTF-8: {raw}'); return ''
+        if any(ord(c) < 32 or ord(c) == 127 for c in text): self.problem(f'a control character in {text!r}')
+        return text
+
+    def v_GetInstance_QVICIFBuiltInSystemUI(self, *_): return self.say_make('QVICIFBuiltInSystemUI')
+    def v_Initialize_QVICIFBuiltInSystemUI(self, this, *_): return self.say_ready('QVICIFBuiltInSystemUI')
+    def v_RequestPlaySystemSound_QVICIFBuiltInSystemUI(self, this, kind, *_):
+        self.say_used('QVICIFBuiltInSystemUI', this)
+        if not 1 <= kind <= 11: self.problem(f'there is no sound {kind}')
+        print(f'sim: sound {kind}')
+        return self.say_done('sound')
+
+    def v_GetInstance_QVICIFBuiltInDIM(self, *_): return self.say_make('QVICIFBuiltInDIM')
+    def v_Initialize_QVICIFBuiltInDIM(self, this, *_): return self.say_ready('QVICIFBuiltInDIM')
+    # The one place to switch: how the five {text, length} arrive, in the words after `this` (r1 to r3, then the stack).
+    # True: the address of each, as was read in the 3.0's own file. False: they themselves, two words each
+    BY_ADDRESS = True
+    def five(self, words): return [struct.unpack('<2I', self.rd(at, 8)) for at in words[:5]] if self.BY_ADDRESS else list(zip(words[0:10:2], words[1:10:2]))
+    def v_RequestSetNowPlayingInfo_QVICIFBuiltInDIM(self, this, *words):
+        self.say_used('QVICIFBuiltInDIM', this)
+        five, texts = self.five(words), []
+        for at, length in five:
+            if length > 0x40: self.problem(f'a text of {length} bytes, more than 64'); length = 0x40
+            if at: self.rd(at, 0x40)                       # so much is copied, whatever the length
+            texts.append(self.said(at, length))
+        places = sorted({at for at, _ in five})
+        if any(b - a < 0x40 for a, b in zip(places, places[1:])): self.problem('a text has less than 64 bytes of its own')
+        if self.now() - getattr(self, '_shown', -9) < 0.68: self.problem('two texts for the driver display within 700 ms')
+        self._shown = self.now()
+        if any(texts[1:]): self.problem('more than the first of the four lines and the picture is set')
+        print(f"sim: now playing '{texts[0]}'")
+        return self.say_done('text')
+
+    SYSTEM_LANGUAGE = 7
+    def v_GetInstance_QVICIFHUInfo(self, *_): return self.say_make('QVICIFHUInfo')
+    def v_Initialize_QVICIFHUInfo(self, this, *_): return self.say_ready('QVICIFHUInfo')
+    def v_RequestGetSystemLanguage_QVICIFHUInfo(self, this, *_): self.say_used('QVICIFHUInfo', this); return self.SYSTEM_LANGUAGE
+    def v_RequestGetSpeechLanguage_QVICIFHUInfo(self, this, system, *_):
+        self.say_used('QVICIFHUInfo', this)
+        if system != self.SYSTEM_LANGUAGE: self.problem(f'the speech language is asked for the language {system}')
+        return self.o.speech_language
+
+    speech = 'closed'                                    # starting, started, reading, read; or failed, taken
+    def v_GetInstance_QVICIFBuiltInSpeech(self, *_): return self.say_make('QVICIFBuiltInSpeech')
+    def v_Initialize_QVICIFBuiltInSpeech(self, this, *_): return self.say_ready('QVICIFBuiltInSpeech')
+    def v_AddEventCallback_QVICIFBuiltInSpeech(self, this, cb, *_):
+        self.say_used('QVICIFBuiltInSpeech', this)
+        if hasattr(self, '_speech_cb'): self.problem('the callback for speech is given twice')
+        self._speech_cb = cb
+        if not all(self.function_of(cb, n) for n in range(3)): self.problem('the callback for speech lacks a function')
+        return 0xABCD01
+    def v_RequestStartTextToSpeech_QVICIFBuiltInSpeech(self, this, language, *_):
+        self.say_used('QVICIFBuiltInSpeech', this)
+        if not hasattr(self, '_speech_cb'): self.problem('speech starts without a callback')
+        if self.speech != 'closed': self.problem('speech starts before it was ended')
+        if language != self.o.speech_language & 0xFF or language == 0xFF: self.problem(f'speech starts in the language {language}')
+        print(f'sim: speech starts in {language}')
+        done = self.say_done('message')
+        if not done & 1: return done
+        self.speech, self._speech_n = 'starting', getattr(self, '_speech_n', 0) + 1
+        def started(n=self._speech_n, result=self.o.speech_started):
+            if (self.speech, self._speech_n) != ('starting', n): return
+            self.speech = 'started' if result == SPEECH_GOES else 'failed'
+            self.call(self.function_of(self._speech_cb, 1), self._speech_cb, result)
+        if self.o.speech_started is not None: self.in_a_while(1, started)
+        return done
+    def v_RequestReadTextToSpeech_QVICIFBuiltInSpeech(self, this, sequence, at, length, *_):
+        self.say_used('QVICIFBuiltInSpeech', this)
+        if self.speech != 'started': self.problem(f'a text is to be read while speech is {self.speech}')
+        if sequence > 0xFF or sequence == getattr(self, '_sequence', None): self.problem(f'the sequence number {sequence}')
+        if not 2 <= length <= 201: self.problem(f'{length} bytes to read')
+        text = self.said(at, min(length, 201))
+        if len(text.encode()) > 200: self.problem('more than 200 bytes to read')
+        print(f"sim: speech reads '{text}'")
+        self.speech, self._sequence, self._reads = 'reading', sequence, (self.now(), len(text))
+        def read(n=self._speech_n):
+            if (self.speech, self._speech_n) != ('reading', n): return
+            self.speech = 'read'
+            self.call(self.function_of(self._speech_cb, 2), self._speech_cb, sequence, self.o.speech_read)
+        def taken(n=self._speech_n):
+            if (self.speech, self._speech_n) != ('reading', n): return
+            self.speech = 'taken'
+            print('sim: the sound is taken away')
+            self.call(self.function_of(self._speech_cb, 1), self._speech_cb, 1 - SPEECH_GOES)
+        if self.o.speech_taken is not None: self.in_a_while(self.o.speech_taken, taken)
+        if self.o.speech_read is not None: self.in_a_while(0.5 + 0.06 * len(text), read)        # when the voice has finished
+        return 0xABCDEF01
+    def v_RequestEndTextToSpeech_QVICIFBuiltInSpeech(self, this, *_):
+        self.say_used('QVICIFBuiltInSpeech', this)
+        if self.speech == 'closed' and 'message' not in self.o.says_refuse: self.problem('speech ends that was not started')
+        if self.speech in ('reading', 'read'):
+            since, n = self._reads
+            if self.now() - since < 0.95 + 0.08 * n: self.problem(f'speech ends {self.now() - since:.1f} s after a text of {n} letters')
+        if self.speech in ('started', 'reading', 'read'): self.in_a_while(0.2, lambda: self.call(self.function_of(self._speech_cb, 1), self._speech_cb, 1 - SPEECH_GOES))      # it says so after the end too
+        self.speech = 'closed'
+        print('sim: speech ends')
+        return 0xABCDEF01
 
     # the unit's firewall, with --firewall N: a connection is refused until the app has gone way N of host/permit.cpp
     opened = frozenset()
@@ -545,7 +746,7 @@ class TileSim(S.Sim):
         dll, fn = self.mods[mod], self.wstr(name)
         if fn == 'WriteProcessMemory': self.problem('nothing is ever written there')
         if not self.find(dll, fn):
-            if fn.split('@')[0].lstrip('?') not in self.o.no_export: self.problem(f'{dll} stand-in has no {fn}')
+            if fn.split('@')[0].lstrip('?') not in self.o.no_export and not (dll == VIC and not self.o.says and self.of_say(fn)): self.problem(f'{dll} stand-in has no {fn}')
             return 0
         return self.at_home(fn, self.stub(dll, fn)) if dll == VIC else self.stub(dll, fn)
 
@@ -849,6 +1050,7 @@ def main():
     ap.add_argument('--car-moves', type=lambda s: tuple(map(float, s.split(','))), default=(0, 0), metavar='KMH,DEGREES')
     ap.add_argument('--car-starts', type=float, default=0, metavar='T', help='it stands until then')
     ap.add_argument('--car-stops', type=float, default=1e9, metavar='T')
+    ap.add_argument('--clock-jump', action='append', default=[], type=nums(2), metavar='T,SECONDS', help="at T the app's clock goes on by so much at once: for what takes ten minutes")
     ap.add_argument('--gps-clock', action='store_true', help='the time that comes with the position goes on')
     ap.add_argument('--door-opens', type=float, default=1e9, metavar='T', help="the driver's")
     ap.add_argument('--opens', type=lambda s: {int(i): float(t) for i, t in (x.split('=') for x in s.split(','))}, default={}, metavar='I=T,...', help='1 to 3 the other doors, 4 the boot, 5 to 8 the windows, 9 the roof')
@@ -874,11 +1076,30 @@ def main():
     ap.add_argument('--vehicle-refused', action='store_true', help='the unit does not let it be opened')
     ap.add_argument('--vehicle-crash', action='store_true', help='looking into it ends the program')
     ap.add_argument('--unit', type=lambda s: [int(s.split(',')[0]), int(s.split(',')[1]), float(s.split(',')[2])], metavar='POWER,MILEAGE,DISTANCE', help='the library for apps answers with these, and with a movement; DISTANCE 0: no route')
+    ap.add_argument('--nav-speed', action='append', default=[], type=nums(2), metavar='T,KMH', help="with --unit: from T on this is the speed that comes with the mileage, also while the car stands, in place of the car's")
+    ap.add_argument('--nav-quiet', type=float, default=1e9, metavar='T', help='with --unit: from T on no mileage comes until the app lets go of it and asks anew')
+    ap.add_argument('--says', action='store_true', help='the library has the driver display, speech and the short sounds')
+    ap.add_argument('--says-refuse', action='append', default=[], choices=('text', 'message', 'sound'), help='the unit does not take this one')
+    ap.add_argument('--says-crash', action='append', default=[], choices=('text', 'message', 'sound'), help='this one ends the program')
+    or_never = lambda s: None if s == 'never' else int(s)
+    ap.add_argument('--speech-language', type=int, default=0, metavar='N', help='255: there is none')
+    ap.add_argument('--speech-started', type=or_never, default=SPEECH_GOES, metavar='N|never', help='what the callback of the start says')
+    ap.add_argument('--speech-read', type=or_never, default=0, metavar='N|never', help='the same for the text')
+    ap.add_argument('--speech-taken', type=float, metavar='SECONDS', help='so long after the text the unit takes the sound away')
+    def say(s):
+        at, line = s.split(',', 1)
+        kind, what = line.split('|')[0], line.split('|', 3)[3]
+        if kind not in ('text', 'message', 'sound') and not (kind == 'climate' and what in CLIMATE): raise ValueError(line)
+        int(line.split('|', 3)[2])
+        return float(at), line
+    ap.add_argument('--say', action='append', default=[], type=say, metavar="'T,text|message|sound|climate|KEY|AGE|WHAT'", help='from T on Home Assistant has this press of a button, which is AGE seconds old then; a later one takes the place of one before. WHAT of climate is one of CLIMATE')
+    ap.add_argument('--say-answer', action='append', default=[], type=lambda s: (float(s.split(',')[0]), s.split(',')[1]), metavar='T,NAME', help='from T on it answers with this one of SAY_ANSWERS, until a later --say')
     ap.add_argument('--unit-other', action='store_true', help='it is another version of it: its functions lie elsewhere')
-    ap.add_argument('--unit-crash', metavar='WHAT', help='asking for the power, the movement, the arrival or the mileage ends the program')
+    ap.add_argument('--unit-crash', metavar='WHAT', help='asking for the power, the movement, the arrival or the mileage, or letting go of that (speed), ends the program')
     ap.add_argument('--sender', action='store_true', help='the unit has NDeviceLib.dll')
-    ap.add_argument('--rear-stuck', action='store_true', help='the unit does not take the command to switch it off')
-    ap.add_argument('--rear-crash', action='store_true', help='switching it on ends the program')
+    ap.add_argument('--obeys', action='store_true', help="what was sent can be read as set afterwards. Without this the car's readings stay as they are, as in the car: they follow its own buttons only, which is --choose")
+    ap.add_argument('--send-refused-from', type=int, default=1 << 30, metavar='N', help='the unit does not take the Nth command to the car, nor any after it')
+    ap.add_argument('--send-crash', action='store_true', help='the first command to the car ends the program')
     ap.add_argument('--more-crash', metavar='FUNCTION', help='asking for this one of AppSettingLib.dll ends the program')
     ap.add_argument('--choice-crash', action='store_true', help='asking for such a one ends the program')
     ap.add_argument('--services', type=int, default=0, help='what an action of Home Assistant is answered with; 1: not at all')

@@ -403,19 +403,53 @@ int32_t ihu_x_list_read(const char *name, const uint32_t (*known)[2], int32_t n_
     return said;
 }
 
-/* ---- The one test that sends, src/rear.rs: all that this app sends to the car's side of the unit. ----
- * VehicleFunction.exe of a 3.0 sends A80A with 1 or 0 when the car's button for the heating of the rear window is pressed. There is
- * no function here that sends whatever it is given: only these two can go out. 0 is what the library says if it went.
+/* ---- The tests that send, src/controls.rs: all that this app sends to the car's side of the unit. ----
+ * These are commands that VehicleFunction.exe of a 3.0 sends for the same things, with the same bytes. A80A, A80B, A807, A105, A801 and
+ * A802 work in a car (31 December 2026). A101, A103 and A804 showed nothing there, though that program sends just these bytes: it only
+ * keeps the new value as well, and the screen shows what it keeps, not what was sent. A806 is not the automatic climate but the
+ * greatest defrosting (that program sends it for the button of the windscreen's defroster), so it is only ever switched off here.
+ * There is no function here that sends whatever it is given: only what `control` makes can go out. 0 is what the library says if it went.
  *
  * The channel to the second processor is opened by an NDeviceLibInitializer, which the unit's own programs make, Initialize() and
  * keep for as long as they run. So is this one, but only at the first test. The car's answer goes to VehicleFunction.exe alone. */
-int32_t ihu_x_rear_window(int32_t on)
+static int control(int32_t which, int32_t v, uint8_t *d, uint32_t *number)
+{
+    /* the numbers that a car with GetHvacVariants other than 6 gets for the fan's 0 to 6, and the directions of the air: the sum of
+     * 1 the floor, 2 the vents and 4 the windscreen, or 0 for automatic */
+    static const uint8_t fan[7] = { 0, 9, 10, 11, 12, 13, 14 }, air[8] = { 7, 0, 1, 4, 2, 3, 5, 6 };
+    bool two = v == 0 || v == 1;
+    switch (which) {
+    case 0: if (!two) return 0; *number = 0xA80A; d[0] = (uint8_t)v; return 1;                      /* the rear window's heating */
+    case 1: case 2:                                                                                /* a front seat's: level, seat */
+        if (v < 0 || v > 3) return 0;
+        *number = 0xA804; d[0] = (uint8_t)v; d[1] = (uint8_t)(which - 1); return 2;
+    case 3: if (!two) return 0; *number = 0xA807; d[0] = (uint8_t)v; return 1;                      /* the windscreen's */
+    case 4: if (!two) return 0; *number = 0xA80B; d[0] = (uint8_t)v; return 1;                      /* goes with A80A: the mirrors' */
+    case 5: if (v < 0 || v > 6) return 0; *number = 0xA105; d[0] = fan[v]; return 1;
+    case 6:                                                    /* the driver's temperature: 4 to 24 are 17 to 27 degrees; not LO or HI */
+        if (v < 4 || v > 24) return 0;
+        *number = 0xA103; d[0] = (uint8_t)v; d[1] = 0; d[2] = 0; return 3;
+    case 7: if (v < 0 || v > 7) return 0; *number = 0xA801; d[0] = air[v]; return 1;
+    case 8: if (!two) return 0; *number = 0xA101; d[0] = (uint8_t)v; return 1;                      /* air conditioning */
+    case 9: if (!two) return 0; *number = 0xA802; d[0] = v ? 2 : 0; return 1;                       /* recirculation */
+    case 10:       /* there is no command for the automatic climate. Two of those that its button sends: 0 ends the greatest defrosting, 1 lets the air go by itself */
+        if (!two) return 0;
+        *number = v ? 0xA801 : 0xA806; d[0] = v ? air[0] : 0; return 1;
+    }
+    return 0;
+}
+
+int32_t ihu_x_control(int32_t which, int32_t value)
 {
     typedef int (*fn_send)(void *, uint32_t, void *, uint32_t);
     static uint32_t opener[64] __attribute__((aligned(8)));   /* never destroyed */
     static uint32_t object[16] __attribute__((aligned(8)));   /* it has 8 bytes */
     static fn_send real;
+    static uint8_t data[4];
+    uint32_t number = 0;
     if (!g_ready) return -1;
+    int n = control(which, value, data, &number);
+    if (!n) return -2;
     if (!real) {
         wchar_t w[32];
         void *dll = LoadLibraryW(widen("NDeviceLib.dll", w, 32));
@@ -430,9 +464,7 @@ int32_t ihu_x_rear_window(int32_t on)
         make(object);
         real = f;
     }
-    static uint8_t data[4];
-    data[0] = on ? 1 : 0;
-    return real(object, 0xA80A, data, 1) & 0xffff;
+    return real(object, number, data, n) & 0xffff;
 }
 
 /* ---- What else QtVictoriaIF.dll can be asked for. ----
@@ -483,8 +515,8 @@ static void arrival_on(void *self, uint32_t w0, uint32_t w1, uint32_t w2, uint32
 }
 
 /* A callback object for `what`, with `on` as its function number `at`. */
-static const void *g_unit_vtables[3][16];
-static GnssCb g_unit_cbs[3];
+static const void *g_unit_vtables[4][16];                /* 0 to 2: as `what` of ihu_x_unit_ask; 3: the speech */
+static GnssCb g_unit_cbs[4];
 static GnssCb *callback(int what, int at, const void *on)
 {
     for (int i = 0; i < 16; i++) g_unit_vtables[what][i] = (const void *)gnss_other;
@@ -546,6 +578,8 @@ static void *car_stat(void) { return made("?GetInstance@QVICIFCarStat@@SAPAV1@XZ
 
 static fn_init g_ask_power, g_ask_arrival;               /* void Request...() */
 static void *g_carstat;
+static void *g_navstat;                                  /* the same object, once the speed was asked for */
+static void (*g_notify)(void *, int);
 
 int ihu_x_unit_ask(int32_t what)
 {
@@ -577,6 +611,8 @@ int ihu_x_unit_ask(int32_t what)
     void (*notify)(void *, int) = (void (*)(void *, int))proc(g_vic, "?RequestNotificationSetCarStat@QVICIFCarStat@@QBAXW4QVICIF_NOTIFICATION_SET@1@@Z");
     if (!stat || !notify || !take_mileage()) return 0;
     notify(stat, 1);                                     /* 1: on */
+    g_navstat = stat;
+    g_notify = notify;
     return 1;
 }
 
@@ -584,6 +620,133 @@ void ihu_x_unit_again(void)
 {
     if (g_ask_power) g_ask_power(g_carsignal);
     if (g_ask_arrival) g_ask_arrival(g_carstat);
+}
+
+/* QtArbiter counts who wants the speed: only the first one's 1 makes it ask the navigation, and only the last one's 0 makes it stop. So a
+ * second 1 does nothing, and 0 and then 1 asks anew, unless another program wants it too. */
+int32_t ihu_x_speed_again(int32_t on)
+{
+    if (!g_navstat || (on != 0 && on != 1)) return -1;
+    g_notify(g_navstat, on);
+    return 1;
+}
+
+/* ---- src/say.rs: a sound, a text on the driver display, and a message read aloud. ----
+ * Read out of the same library, and out of the IVIExtension.dll and QtArbiter.exe of a 3.0. A bool is the low byte. That the library took
+ * something says only that it was sent to QtArbiter. */
+typedef int (*fn_number)(void *self, int number);
+
+int32_t ihu_x_sound(int32_t type)
+{
+    static void *ui;
+    static fn_number play;
+    if (type < 1 || type > 11) return -2;                /* QtArbiter knows no others */
+    if (!g_vic) return -1;
+    if (!play) {
+        ui = made("?GetInstance@QVICIFBuiltInSystemUI@@SAPAV1@XZ", "?Initialize@QVICIFBuiltInSystemUI@@QAAXXZ");
+        fn_number f = (fn_number)proc(g_vic, "?RequestPlaySystemSound@QVICIFBuiltInSystemUI@@QBA_NW4QVICIF_SOUND_TYPE@1@@Z");
+        if (!ui || !f) return -1;
+        play = f;
+    }
+    return (play(ui, type) & 0xff) != 0;
+}
+
+/* A QVICIF_Common_String is handed over by value, but it is a class that copies itself: so the caller makes the copy and what goes into
+ * the register or onto the stack is its address. The library reads all five that way. The length counts the final 0, as IVIExtension.dll
+ * does it. The library keeps none of them. */
+struct Text { const char *text; uint32_t length; };
+static_assert(sizeof(Text) == 8, "QVICIF_Common_String");
+
+int32_t ihu_x_now_playing(const char *text)
+{
+    typedef int (*fn_playing)(void *self, const Text *, const Text *, const Text *, const Text *, const Text *);
+    static void *dim;
+    static fn_playing set;
+    static char room[5][64];                             /* the library copies up to 64 bytes of each for its log */
+    if (!g_vic) return -1;
+    if (!set) {
+        dim = made("?GetInstance@QVICIFBuiltInDIM@@SAPAV1@XZ", "?Initialize@QVICIFBuiltInDIM@@QAAXXZ");
+        fn_playing f = (fn_playing)proc(g_vic, "?RequestSetNowPlayingInfo@QVICIFBuiltInDIM@@QBA_NUQVICIF_Common_String@@0000@Z");
+        if (!dim || !f) return -1;
+        set = f;
+    }
+    memset(room, 0, sizeof room);
+    uint32_t n = 0;
+    for (; text && text[n] && n < sizeof room[0] - 1; n++) room[0][n] = text[n];
+    /* four lines of text, and the path of a picture */
+    Text t[5] = { { room[0], n + 1 }, { room[1], 1 }, { room[2], 1 }, { room[3], 1 }, { room[4], 1 } };
+    return (set(dim, &t[0], &t[1], &t[2], &t[3], &t[4]) & 0xff) != 0;
+}
+
+/* The speech: a thread of the library's own calls the two. The first also says it if the sound is taken away later, and after the end. */
+static int32_t g_speech_started = -1, g_speech_read = -1, g_speech_language = -1;
+static void speech_started(void *self, int32_t result) { (void)self; __atomic_store_n(&g_speech_started, result, __ATOMIC_SEQ_CST); }
+static void speech_read(void *self, uint32_t sequence, int32_t result)
+{
+    (void)self; (void)sequence;
+    __atomic_store_n(&g_speech_read, result, __ATOMIC_SEQ_CST);
+}
+
+static void *g_speech;                                   /* there only if everything below is */
+static fn_number g_speech_start;
+static int (*g_speech_say)(void *, int, const char *, uint32_t);
+static int (*g_speech_end)(void *);
+
+static bool speech_ready(void)
+{
+    if (g_speech) return true;
+    if (!g_vic) return false;
+    void *speech = made("?GetInstance@QVICIFBuiltInSpeech@@SAPAV1@XZ", "?Initialize@QVICIFBuiltInSpeech@@QAAXXZ");
+    fn_setcb add = (fn_setcb)proc(g_vic, "?AddEventCallback@QVICIFBuiltInSpeech@@QAA_NPBVAbstractQVICIFBuiltInSpeechCallBack@@@Z");
+    g_speech_start = (fn_number)proc(g_vic, "?RequestStartTextToSpeech@QVICIFBuiltInSpeech@@QBA_NW4QVICIF_SPEECH_LANGUAGE@QVICIFCommon@@@Z");
+    g_speech_say = (int (*)(void *, int, const char *, uint32_t))proc(g_vic, "?RequestReadTextToSpeech@QVICIFBuiltInSpeech@@QBA_NEPBDI@Z");
+    g_speech_end = (int (*)(void *))proc(g_vic, "?RequestEndTextToSpeech@QVICIFBuiltInSpeech@@QBA_NXZ");
+    if (!speech || !add || !g_speech_start || !g_speech_say || !g_speech_end) return false;
+    GnssCb *cb = callback(3, 1, (const void *)speech_started);
+    g_unit_vtables[3][2] = (const void *)speech_read;
+    if (!(add(speech, cb) & 0xff)) return false;
+    g_speech = speech;
+    return true;
+}
+
+int32_t ihu_x_speech_start(void)
+{
+    if (!speech_ready()) return -1;
+    void *info = made("?GetInstance@QVICIFHUInfo@@SAPAV1@XZ", "?Initialize@QVICIFHUInfo@@QAAXXZ");
+    int (*system)(void *) = (int (*)(void *))proc(g_vic, "?RequestGetSystemLanguage@QVICIFHUInfo@@QBA?AW4QVICIF_SYSTEM_LANGUAGE@QVICIFCommon@@XZ");
+    fn_number spoken = (fn_number)proc(g_vic, "?RequestGetSpeechLanguage@QVICIFHUInfo@@QBA?AW4QVICIF_SPEECH_LANGUAGE@QVICIFCommon@@W4QVICIF_SYSTEM_LANGUAGE@3@@Z");
+    if (!info || !system || !spoken) return -1;
+    int now = system(info), language = now == 0xff ? 0xff : spoken(info, now);
+    ihu_log(L"[say] language of the unit %d, of the speech %d", now, language);
+    if (language < 0 || language >= 0xff) return -3;     /* 0xFF: none */
+    g_speech_language = language;
+    __atomic_store_n(&g_speech_started, -1, __ATOMIC_SEQ_CST);     /* before it is asked: the answer may come at once */
+    __atomic_store_n(&g_speech_read, -1, __ATOMIC_SEQ_CST);
+    return (g_speech_start(g_speech, language) & 0xff) != 0;
+}
+
+int32_t ihu_x_speech_language(void) { return g_speech_language; }
+
+int32_t ihu_x_speech_read(const char *text, int32_t length)
+{
+    static uint8_t sequence;
+    static char room[1024];
+    if (!g_speech) return -1;
+    if (!text || length < 1) return 0;
+    if (length > (int32_t)sizeof room - 1) return 0;     /* the caller cuts it, at the end of a character */
+    memset(room, 0, sizeof room);
+    memcpy(room, text, length);
+    sequence++;
+    return (g_speech_say(g_speech, sequence, room, length + 1) & 0xff) != 0;       /* with the final 0, as IVIExtension.dll does it */
+}
+
+int32_t ihu_x_speech_end(void) { return g_speech ? (g_speech_end(g_speech) & 0xff) != 0 : -1; }
+
+int32_t ihu_x_speech_state(int32_t *started, int32_t *read)
+{
+    *started = __atomic_load_n(&g_speech_started, __ATOMIC_SEQ_CST);
+    *read = __atomic_load_n(&g_speech_read, __ATOMIC_SEQ_CST);
+    return 1;
 }
 
 uint32_t ihu_x_victoria_gnss(uint8_t *gnss)

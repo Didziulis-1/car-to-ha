@@ -15,6 +15,8 @@ slint::include_modules!();
 mod buttons;
 mod car_list;
 mod choices;
+mod climate;
+mod controls;
 mod ha;
 mod journal;
 mod late;
@@ -24,10 +26,10 @@ mod motion;
 mod oil;
 mod peek;
 mod probe;
+mod say;
 mod service;
 mod settings;
 mod trip;
-mod rear;
 
 const SCALE: f32 = 1.4; // as in build.rs
 
@@ -238,7 +240,9 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
     if HA_CONFIGURED.load(Relaxed) == 0 { ui.global::<State>().set_page(2) } // nothing works before that
     buttons::load();
     ui.global::<State>().on_press(|i| { buttons::tap(i as usize); TAPPED.store(true, Relaxed) });
-    ui.global::<State>().on_try_out(|_| { rear::tap(&|s| log(s)); TAPPED.store(true, Relaxed) });
+    ui.global::<State>().on_climate_press(|i| { let _ = climate::press(i as usize, &|s| log(s)); TAPPED.store(true, Relaxed) });
+    ui.global::<State>().on_try_out(|i| { controls::tap(i as usize, &|s| log(s)); TAPPED.store(true, Relaxed) });
+    ui.global::<State>().on_try_say(|i| { say::tap(i as usize, &|s| log(s)); TAPPED.store(true, Relaxed) });
     let weak = ui.as_weak();
     ui.global::<State>().on_save_settings(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -439,9 +443,15 @@ fn show_buttons(st: &State) {
     show(&st.get_buttons(), all, |m| st.set_buttons(m));
     st.set_trouble(buttons::trouble().into());
     if st.get_page() == 0 {
-        let ((name, note, how), text) = rear::shown();
-        show(&st.get_tests(), alloc::vec![Act { name: name.into(), note: note.into(), how }], |m| st.set_tests(m));
+        let (all, text) = climate::shown();
+        show(&st.get_climate(), all.into_iter().map(|(name, note, how)| Act { name: name.into(), note: note.into(), how }).collect(), |m| st.set_climate(m));
+        st.set_climate_text(text.into());
+        let (all, text) = controls::shown();
+        show(&st.get_tests(), all.into_iter().map(|(name, note, how)| Act { name: name.into(), note: note.into(), how }).collect(), |m| st.set_tests(m));
         st.set_tested(text.into());
+        let (all, text) = say::shown();
+        show(&st.get_says(), all.into_iter().map(|(name, note, how)| Act { name: name.into(), note: note.into(), how }).collect(), |m| st.set_says(m));
+        st.set_said(text.into());
     }
 }
 
@@ -513,7 +523,7 @@ fn publish_tick() {
     static EVERY: AtomicU32 = AtomicU32::new(10_000);
     static SOON: AtomicBool = AtomicBool::new(false);
     let t = now();
-    if telemetry::news() | choices::news() | oil::news() | service::news() | list::news() | probe::news() { SOON.store(true, Relaxed) }
+    if telemetry::news() | choices::news() | oil::news() | service::news() | list::news() | probe::news() | say::news() | climate::news() { SOON.store(true, Relaxed) }
     let wait = if SOON.load(Relaxed) { AGAIN_SOON_MS } else { EVERY.load(Relaxed) };
     let gone = t.wrapping_sub(LAST.load(Relaxed));
     // not after a failure: that has its own pace, below
@@ -541,14 +551,15 @@ fn publish_tick() {
     extra.extend(journal);
     extra.extend(off.iter().cloned());
     let failed = snap.clone();
-    let list = list::due();
+    let (list, say) = (list::due(), say::due());
     log("[ha] sending");
-    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending, &extra, list), move |news| {
+    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending, &extra, list, say), move |news| {
         if let unit::News::Done(r) = news {
             BUSY.store(false, Relaxed);
             match r {
-                Ok(list) => {
+                Ok((list, say)) => {
                     if let Some(list) = list.filter(|_| same_server(&asked)) { list::answered(&list, &|s| log(s)) }
+                    if let Some(say) = say.filter(|_| same_server(&asked)) { say::answered(&say, &|s| log(s)) }
                     let last = HA_WHEN.load(Relaxed);
                     if last != 0 { let h = &mut TOLD.0.borrow_mut().health; h.longest_gap_s = h.longest_gap_s.max(now().wrapping_sub(last) / 1000) }
                     HA_FAILS.store(0, Relaxed);
@@ -602,7 +613,9 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
     list::beat(&|s| log(s));
     probe::beat(&|s| log(s));
     more::beat(&|s| log(s));
-    rear::beat(&|s| log(s));
+    climate::beat(&|s| log(s));
+    controls::beat(&|s| log(s));
+    say::beat(&|s| log(s));
     press_tick();
     test_tick();
     keep_way();

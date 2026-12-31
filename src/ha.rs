@@ -8,9 +8,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{choices, http, list, more, oil, service};
+use crate::{choices, climate, http, list, more, oil, say, service};
 use crate::settings::{self, Set};
-use crate::telemetry::{any_open, hex, Telemetry, BOOT, ROOF, SEATS, WINDOWS};
+use crate::telemetry::{any_open, hex, source, Source, Telemetry, BOOT, ROOF, SEATS, WINDOWS};
 use crate::trip::{iso, Report};
 use crate::unit;
 
@@ -178,6 +178,16 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     if let Some(works) = t.climate {
         add("binary_sensor", "climate", on(works), "\"icon\":\"mdi:air-conditioner\",\"friendly_name\":\"Climate working\"".into());
     }
+    // the app's own buttons: the car does not tell of the heatings. Also when none is on, so that the dashboard can show it
+    if source() == Source::Car {
+        add("sensor", "climate_buttons", format!("{}", climate::count_on()), climate::json() + ",\"icon\":\"mdi:air-conditioner\",\"friendly_name\":\"Climate, as the app set it\"");
+    }
+    if let Some(day) = t.day {
+        add("sensor", "day_or_night", format!("\"{}\"", if day { "day" } else { "night" }), "\"icon\":\"mdi:theme-light-dark\",\"friendly_name\":\"Day or night\"".into());
+    }
+    if t.raw_gnss.is_some() {
+        add("sensor", "satellites", format!("{}", crate::telemetry::satellites()), "\"icon\":\"mdi:satellite-variant\",\"friendly_name\":\"Satellites\"".into());
+    }
     // levels, 0 for off
     if let Some(n) = choices::fan(&t.choices) {
         add("sensor", "fan", format!("{n}"), "\"icon\":\"mdi:fan\",\"friendly_name\":\"Fan\"".into());
@@ -187,7 +197,7 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     }
     // to half a degree: it changes all the time
     if let Some(v) = t.vent_air {
-        add("sensor", "vent_air", format!("{:.1}", (v * 2.0 + 100.5) as u32 as f64 / 2.0 - 50.0), "\"unit_of_measurement\":\"\\u00b0C\",\"device_class\":\"temperature\",\"icon\":\"mdi:air-conditioner\",\"friendly_name\":\"Air from the vents (test)\"".into());
+        add("sensor", "vent_air", format!("{:.1}", (v * 2.0 + 100.5) as u32 as f64 / 2.0 - 50.0), "\"icon\":\"mdi:weather-windy\",\"friendly_name\":\"Air speed from the vents (test)\"".into());
     }
     for (kmh, name, what) in [(t.averages[0], "average_speed", "this trip"), (t.averages[1], "average_speed_long", "long time")] {
         if let Some(v) = kmh { add("sensor", name, format!("{v}"), format!("\"unit_of_measurement\":\"km/h\",\"icon\":\"mdi:speedometer-medium\",\"friendly_name\":\"Average speed, {what}\"")) }
@@ -212,6 +222,9 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     if let Some(s) = service::value() {
         add("sensor", "service_days", format!("{}", s.days), "\"unit_of_measurement\":\"d\",\"icon\":\"mdi:calendar-clock\",\"friendly_name\":\"Days to service (test)\"".into());
         add("sensor", "service_distance", format!("{}", s.distance), "\"icon\":\"mdi:car-wrench\",\"friendly_name\":\"Distance to service (test)\"".into());
+    }
+    if let Some((how, what)) = say::told() {
+        add("sensor", "from_ha", format!("\"{how}\""), format!("\"what\":\"{what}\",\"icon\":\"mdi:message-badge-outline\",\"friendly_name\":\"Last from Home Assistant\""));
     }
     // src/probe.rs: what they mean is not known for sure, so they have no unit
     let mut test = |name: &str, state: String, more: String, icon: &str, what: &str| add("sensor", name, state, format!("{more}\"icon\":\"mdi:{icon}\",\"friendly_name\":\"{what} (test)\""));
@@ -264,8 +277,8 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
 }
 
 /// Publish one snapshot, only what the car told, and then what may come late: places from before, and the log. Returns the first error, so the caller can show the link state.
-/// With `list` it asks for the list of src/list.rs too, and returns it. That may go wrong without a word: what is sent has arrived.
-pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], late: &[Item], list: bool) -> Result<Option<Vec<u8>>, http::Error> {
+/// With `list` it asks for the list of src/list.rs too, and with `say` for what src/say.rs is to do, and returns the answers. Those may go wrong without a word: what is sent has arrived.
+pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], late: &[Item], list: bool, say: bool) -> Result<(Option<Vec<u8>>, Option<Vec<u8>>), http::Error> {
     let (host, tls) = cfg.server();
     let c = &mut http::Client::new(host, cfg.port, tls, 8000);
     if let Some((lat, lon)) = t.position {
@@ -277,9 +290,10 @@ pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], late: &[Item], list:
         );
         post(c, cfg, &format!("device_tracker.{}_gps", cfg.prefix), &body)?;
     }
-    // from the position, see src/motion.rs
+    // the car's own (src/probe.rs), or without one that of the position (src/motion.rs)
     if let Some(v) = t.speed_kmh {
-        sensor(c, cfg, "speed", &format!("{v:.0}"), "\"unit_of_measurement\":\"km/h\",\"icon\":\"mdi:speedometer\",\"friendly_name\":\"Speed\"")?;
+        let (source, gps) = (if t.car_speed.is_some() { "car" } else { "gps" }, t.gps_kmh.map_or("null".into(), |v| format!("{v:.0}")));
+        sensor(c, cfg, "speed", &format!("{v:.0}"), &format!("\"source\":\"{source}\",\"gps_speed\":{gps},\"unit_of_measurement\":\"km/h\",\"icon\":\"mdi:speedometer\",\"friendly_name\":\"Speed\""))?;
     }
     if let Some(v) = t.heading_deg {
         sensor(c, cfg, "heading", &format!("{v:.0}"), "\"unit_of_measurement\":\"\\u00b0\",\"icon\":\"mdi:compass\",\"friendly_name\":\"Heading\"")?;
@@ -293,8 +307,9 @@ pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], late: &[Item], list:
         // one that Home Assistant does not like is passed over: these must not hold up the rest for ever
         match post(c, cfg, &i.entity, &i.json) { Ok(()) | Err(http::Error::Status(_)) => {} Err(e) => return Err(e) }
     }
-    if !list { return Ok(None) }
-    Ok(Some(c.ask_json("/api/template", &cfg.token, list::TEMPLATE).ok().filter(|r| r.0 == 200).map(|r| r.1).unwrap_or_default()))
+    let mut ask = |wanted: bool, template: &[u8]| wanted.then(|| c.ask_json("/api/template", &cfg.token, template).ok().filter(|r| r.0 == 200).map(|r| r.1).unwrap_or_default());
+    let list = ask(list, list::TEMPLATE);
+    Ok((list, ask(say, say::TEMPLATE)))
 }
 
 /// `state` and `attributes` are JSON.

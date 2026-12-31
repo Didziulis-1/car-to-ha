@@ -64,9 +64,10 @@ int32_t ihu_x_service_read(int32_t *days, int32_t *distance, uint32_t *error);
 /* For src/list.rs: the word at `place` after these steps, with the same answers. */
 int32_t ihu_x_list_read(const char *name, const uint32_t (*known)[2], int32_t n_known, const uint32_t (*steps)[2], int32_t n_steps, uint32_t place, uint32_t *word, uint32_t *error);
 
-/* For src/rear.rs: the heating of the rear window on (1) or off (0); what the library said, -1: the unit does not have it. The GUI
- * thread only. */
-int32_t ihu_x_rear_window(int32_t on);
+/* For src/controls.rs: one of the things in `control` of victoria.cpp, set to this. What the library said, 0 if it went; -1: the
+ * unit does not have it; -2: not something that may be sent. 10 is not on and off: 0 ends the greatest defrosting, 1 makes the air's
+ * direction automatic. The GUI thread only. */
+int32_t ihu_x_control(int32_t which, int32_t value);
 
 /* For src/probe.rs: four things that QtVictoriaIF.dll can be asked for. what: 0 the power mode, 1 word; 1 the movement sensor, 3:
  * yaw, roll, pitch; 2 the arrival, 14, as QtArbiter sends it: result (its low byte), year, month, day, hour, minute, second, hours and
@@ -77,6 +78,24 @@ enum { UNIT_WORDS = 14 };
 int ihu_x_unit_ask(int32_t what);
 void ihu_x_unit_again(void);
 uint32_t ihu_x_unit_answer(int32_t what, uint32_t *words);
+
+/* The speed of ihu_x_unit_ask(3) once more: 0, and about a second later 1. 1: done; -1: that was not asked for before. The GUI thread only. */
+int32_t ihu_x_speed_again(int32_t on);
+
+/* For src/say.rs, on the GUI thread only. Each makes what it needs at its first use. 1: the library took it; 0: it refused; -1: this unit
+ * does not have it.
+ * sound: 1 to 11, -2 for anything else. now_playing: UTF-8 with a final 0, at most 63 bytes, "" for none.
+ * speech: start, wait for `started`, read, wait for `read`, end. start: -3 if the unit has no speech in its language. language: the one
+ * that start took, -1 before. read: UTF-8, `length` bytes without a final 0, at most 1023. state: what the library said since the last
+ * start, -1: nothing yet. started: 0 it goes, 1 it does not, or no longer: also after the end, or if something else takes the sound.
+ * read: 0, 1 or 2, when the voice has finished. 2 is anything unknown, and what comes if it never said so. */
+int32_t ihu_x_sound(int32_t type);
+int32_t ihu_x_now_playing(const char *text);
+int32_t ihu_x_speech_start(void);
+int32_t ihu_x_speech_language(void);
+int32_t ihu_x_speech_read(const char *text, int32_t length);
+int32_t ihu_x_speech_end(void);
+int32_t ihu_x_speech_state(int32_t *started, int32_t *read);
 
 /* Latest GNSS fix delivered to the callback (QVICIFLocation vtable slot 1): VICTORIA_GNSS_LEN raw bytes,
  * i32 longitude @0 and i32 latitude @4 in thousandths of an arcsecond, then fields not known for sure.

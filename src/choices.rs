@@ -75,11 +75,11 @@ static STATE: Shared = Shared(RefCell::new(State { stage: 0, began: 0, looked: 0
 /// The library answers these too, and has for a while.
 pub fn well() -> bool { STATE.0.borrow().stage == 2 }
 pub fn values() -> Values { STATE.0.borrow().values.clone() }
-/// These two were tried in a car: they are what is set at the moment, 0 for off. The fan's is 0 too while the climate or the ignition is off.
+/// These two were tried in a car: they are what is set at the moment, 0 for off, up to 6 and 3. The fan's is 0 too while the climate or the ignition is off.
 pub fn fan(v: &Values) -> Option<i32> { get(v, "fan_level") }
 pub fn seat_heat_driver(v: &Values) -> Option<i32> { get(v, "seat_heat_driver") }
 /// 255 is none, as in src/settings.rs.
-fn get(v: &Values, key: &str) -> Option<i32> { v.iter().find(|(i, n)| ALL[*i].key == key && *n != 255).map(|(_, n)| *n) }
+pub fn get(v: &Values, key: &str) -> Option<i32> { v.iter().find(|(i, n)| ALL[*i].key == key && *n != 255).map(|(_, n)| *n) }
 /// Once after one of them has changed: worth telling soon.
 pub fn news() -> bool { core::mem::take(&mut STATE.0.borrow_mut().news) }
 pub fn lines(v: &Values) -> impl Iterator<Item = (&'static str, i32)> + '_ { v.iter().map(|(i, n)| (ALL[*i].name, *n)) }

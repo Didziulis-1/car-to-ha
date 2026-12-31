@@ -5,9 +5,9 @@
 //! Decoding lives here, in Rust, not in the C++ glue. The glue only copies raw bytes out of the
 //! IHU's shared memory / GNSS callback; this module turns them into typed values.
 //!
-//! Seen in one car with an IHU 3.0 (docs/ihu-3.0.md): the position comes, and with it a date and time in UTC. Which bytes
-//! are the gear and the car's own speed is not known, so `watch` logs every change of them, next to the speed and heading
-//! that src/motion.rs works out from the position.
+//! Seen in one car with an IHU 3.0 (docs/ihu-3.0.md): the position comes, and with it a date and time in UTC. Which byte
+//! is the gear is not known, so `watch` logs every change of them, next to the speed and heading that src/motion.rs works
+//! out from the position. The car's own speed comes another way, from src/probe.rs.
 //!
 //! There is also a make-believe drive for the PC simulator. It runs only if the data folder has a file
 //! `demo.txt`: a car whose library is missing or different must show nothing, not a drive through Paris.
@@ -70,7 +70,12 @@ pub struct Telemetry {
     pub position: Option<(f64, f64)>,
     /// The Unix time that came with it; 0: none.
     pub utc: u32,
+    /// The main one: the car's own if there is one, else that of the position.
     pub speed_kmh: Option<f32>,
+    /// The car's own, from src/probe.rs.
+    pub car_speed: Option<i32>,
+    /// That of the position alone.
+    pub gps_kmh: Option<f32>,
     pub heading_deg: Option<f32>,
     pub gear: Option<Gear>,
     /// How far the fuel lasts. Where it is comes from Lysview's layout; to be compared with the driver display.
@@ -85,7 +90,7 @@ pub struct Telemetry {
     pub ignition: Option<bool>,
     /// Whether the climate works. See `climate`.
     pub climate: Option<bool>,
-    /// The air that the climate blows out, in degrees. See `vent_air`.
+    /// How fast the climate blows. See `vent_air`.
     pub vent_air: Option<f64>,
     pub raw_car: Option<[u8; 40]>,
     pub raw_extra: Option<[u8; 14]>,
@@ -101,8 +106,9 @@ pub struct Telemetry {
 }
 
 impl Telemetry {
+    /// Without the car's own speed: that does not tell that there is a position.
     pub fn is_empty(&self) -> bool {
-        self.position.is_none() && self.speed_kmh.is_none() && self.heading_deg.is_none() && self.gear.is_none()
+        self.position.is_none() && self.gps_kmh.is_none() && self.heading_deg.is_none() && self.gear.is_none()
     }
 
     /// A one-line summary for the diagnostic log (and on-car field confirmation). Never where the car is:
@@ -314,8 +320,8 @@ fn climate(extra: &[u8; 14]) -> Option<bool> {
 /// The air is not to be believed before: it was 6.5 just after the ignition had come on, and then 20 and more. With the climate off it
 /// falls, and then is zero, also in the first moments after it has come on again.
 const AIR_AFTER_MS: u32 = 10_000;
-/// Bytes 10 and 11, in tenths of a degree. It rose to 46 with the heat at its most and fell to 21 with it at its least: so most
-/// likely the air that is blown out. Not proven, and not the air outside.
+/// Bytes 10 and 11, a tenth of it. How fast the air is blown, unit not known: on 31 December 2026 it rose gently after the fan was
+/// set higher and fell gently after it was set lower, 13 at level 1 and above 38 at 5 and 6. Before, it was taken for its warmth.
 fn vent_air(extra: &[u8; 14]) -> Option<f64> {
     let n = i16::from_le_bytes([extra[10], extra[11]]);
     (climate(extra) == Some(true) && n != 0 && (-400..=900).contains(&n)).then_some(n as f64 / 10.0)
@@ -356,8 +362,13 @@ pub fn stood(utc: u32) -> Option<u32> {
     utc.checked_sub(w.trip.report.parked)
 }
 
-/// In km/h, from the last positions.
-pub fn speed_now() -> Option<f32> { WATCH.0.borrow().motion.speed(now()) }
+/// In km/h, from the last positions alone.
+pub fn gps_now() -> Option<f32> { WATCH.0.borrow().motion.speed(now()) }
+/// To decide whether the car stands: the higher of that and the car's own, so that both have to say so. None if there is neither.
+pub fn speed_now() -> Option<f32> {
+    let car = crate::probe::speed().map(|v| v as f32);
+    match (car, gps_now()) { (Some(a), Some(b)) => Some(a.max(b)), (a, b) => a.or(b) }
+}
 
 /// The trip that is under way, or the last one.
 pub fn trip() -> trip::Report { WATCH.0.borrow().trip.report }
@@ -404,9 +415,11 @@ fn sample_live() -> Telemetry {
         t.utc = trip::utc(&g[14..20]);
         t.raw_gnss = Some(g);
     }
+    t.car_speed = crate::probe::speed();
+    t.gps_kmh = gps_now();
+    t.speed_kmh = t.car_speed.map(|v| v as f32).or(t.gps_kmh);
     let w = WATCH.0.borrow();
     t.averages = w.averages;
-    t.speed_kmh = w.motion.speed(now());
     t.heading_deg = w.motion.heading();
     t
 }
@@ -441,6 +454,7 @@ fn sample_sim() -> Telemetry {
     Telemetry {
         position: Some((a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)),
         speed_kmh: Some(speed),
+        gps_kmh: Some(speed),
         heading_deg: Some(heading),
         gear: Some(Gear::Drive),
         ..Default::default()

@@ -9,16 +9,22 @@
 //!    odometer shows is what the test is to tell.
 //!
 //! They are asked for one after the other. One that ends the app at three starts is left out, and the others stay.
+//!
+//! With the mileage comes the car's speed, in whole km/h: on 31 December 2026 it came about every second or slower, and was right beside
+//! the speed out of the position. Before, it had come only once for each start. QtArbiter.exe asks the navigation only for the first
+//! program that wants it, and passes over one that asks again. So if the car drives and none comes for half a minute, this app lets go of
+//! it and asks anew.
 
 use alloc::{format, string::String};
 use core::cell::Cell;
 
-use crate::{telemetry::{now, source, Source}, unit};
+use crate::{telemetry::{gps_now, now, source, Source}, unit};
 
 extern "C" {
     fn ihu_x_unit_ask(what: i32) -> i32;
     fn ihu_x_unit_again();
     fn ihu_x_unit_answer(what: i32, words: *mut u32) -> u32;
+    fn ihu_x_speed_again(on: i32) -> i32;
 }
 
 const TRIES: &str = "unit-tries.txt";
@@ -31,8 +37,18 @@ const WELL_MS: u32 = 5000;
 const QUIET_MS: u32 = 60_000;
 const AGAIN_MS: u32 = 60_000;
 /// In the order of host/victoria.h, and how often a new answer is taken: some come many times a second.
-const WHAT: [(&str, u32); 4] = [("power mode", 0), ("movement sensor", 30_000), ("arrival", 0), ("mileage", 10_000)];
+const WHAT: [(&str, u32); 4] = [("power mode", 0), ("movement sensor", 30_000), ("arrival", 0), ("mileage", 1000)];
 const WORDS: usize = 14;
+const MILEAGE: usize = 3;
+/// The mileage and the speed come every second: that is too much for the log.
+const TELL_MS: u32 = 10_000;
+/// So long after it came the speed still counts.
+const FRESH_MS: u32 = 5000;
+/// The speed: after how long without one it is asked for anew, how long the unit is left without the wish for it, and from which speed on the car drives.
+const SPEED_MS: u32 = 30_000;
+const LET_GO_MS: u32 = 1000;
+const DRIVES_KMH: f32 = 5.0;
+const SPEED_FILE: &str = "speed-test.txt";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Arrival { pub result: u8, date: [i32; 5], left: [i32; 2], pub distance: f64, pub unit: i32 }
@@ -73,16 +89,31 @@ pub struct Values {
 
 #[derive(Clone, Copy, Default)]
 struct One { asked: u32, first: u32, seq: u32, taken: u32, well: bool }
+/// Asking for the speed anew. `off`: when it was let go, 0 if it is not.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage { New, Goes, LeftOut }
 #[derive(Clone, Copy)]
-struct State { began: u32, next: usize, last: u32, again: u32, tries: [u8; 4], one: [One; 4], values: Values, lines: u32, news: bool }
+struct Speed { stage: Stage, last: u32, off: u32, first: u32 }
+/// When the mileage and the speed were last written to the log, and the mileage's three numbers then.
+#[derive(Clone, Copy)]
+struct Told { mileage: u32, speed: u32, words: [u32; 3] }
+#[derive(Clone, Copy)]
+struct State { began: u32, next: usize, last: u32, again: u32, tries: [u8; 4], one: [One; 4], values: Values, lines: u32, news: bool, speed: Speed, told: Told }
 struct Shared(Cell<State>);
 unsafe impl Sync for Shared {} // the GUI thread only
 static STATE: Shared = Shared(Cell::new(State {
     began: 0, next: 0, last: 0, again: 0, tries: [0; 4], one: [One { asked: 0, first: 0, seq: 0, taken: 0, well: false }; 4],
     values: Values { power: None, movement: None, arrival: None, mileage: None, beside: [0; 2] }, lines: 0, news: false,
+    speed: Speed { stage: Stage::New, last: 0, off: 0, first: 0 }, told: Told { mileage: 0, speed: 0, words: [0; 3] },
 }));
 
 pub fn values() -> Values { STATE.0.get().values }
+/// The car's own speed in km/h. None if none came of late. Not from within `beat`: what that has just taken is kept only at its end.
+pub fn speed() -> Option<i32> {
+    let s = STATE.0.get();
+    let (taken, kmh) = (s.one[MILEAGE].taken, s.values.beside[1]);
+    (taken != 0 && now().wrapping_sub(taken) < FRESH_MS && (0..=300).contains(&kmh)).then_some(kmh)
+}
 /// Once after the power mode is another one: worth telling soon.
 pub fn news() -> bool {
     let mut s = STATE.0.get();
@@ -140,10 +171,23 @@ pub fn beat(log: &dyn Fn(&str)) {
             0 => v.power = Some(w[0] as i32),
             1 => v.movement = Some([w[0] as i32, w[1] as i32, w[2] as i32]),
             2 => v.arrival = Some(Arrival::new(&w)),
-            _ => (v.beside, v.mileage) = ([w[0] as i32, w[1] as i32], Some(w[2] as i32)),
+            _ => {
+                (v.beside, v.mileage) = ([w[0] as i32, w[1] as i32], Some(w[2] as i32));
+                let (kmh, here) = (w[1] as i32, gps_now());
+                let drives = kmh >= DRIVES_KMH as i32 || here.is_some_and(|v| v >= DRIVES_KMH);
+                if drives && s.lines < 1000 && (s.told.speed == 0 || t.wrapping_sub(s.told.speed) >= TELL_MS) {
+                    s.told.speed = t.max(1);
+                    log(&format!("[unit] speed: {kmh}, position {} km/h", here.map_or("-".into(), |v| format!("{v:.0}"))));
+                }
+            }
         }
         s.news |= before.power != s.values.power;
-        if before != s.values && s.lines < 1000 {
+        let tell = if i != MILEAGE { before != s.values } else {
+            let due = s.told.mileage == 0 || s.told.words != w[..3] && t.wrapping_sub(s.told.mileage) >= TELL_MS;
+            if due { (s.told.mileage, s.told.words) = (t.max(1), [w[0], w[1], w[2]]) }
+            due
+        };
+        if tell && s.lines < 1000 {
             s.lines += 1;
             let n = [1, 3, 13, 3][i];
             log(&format!("[unit] {name}: {:?}", w[..n].iter().map(|n| *n as i32).collect::<alloc::vec::Vec<_>>()));
@@ -151,5 +195,35 @@ pub fn beat(log: &dyn Fn(&str)) {
     }
     // the power mode and the arrival are told once for each time they are asked for
     if s.next > 0 && t.wrapping_sub(s.again) >= AGAIN_MS { s.again = t; unsafe { ihu_x_unit_again() } }
+    let o = s.one[MILEAGE];
+    if o.asked != 0 && o.well { ask_speed(&mut s.speed, if o.taken != 0 { o.taken } else { o.asked }, t, log) }
     STATE.0.set(s);
+}
+
+/// The way out if the car drives and no speed comes; `since`: the last one, or when it was first asked for.
+/// The first time is noted before it is done, so that it is left out in this version should it end the app.
+fn ask_speed(v: &mut Speed, since: u32, t: u32, log: &dyn Fn(&str)) {
+    let done = concat!(env!("CARGO_PKG_VERSION"), " well");
+    if v.off != 0 { // also if the car stands by now: it is not to stay without
+        if t.wrapping_sub(v.off) < LET_GO_MS { return }
+        v.off = 0;
+        if unsafe { ihu_x_speed_again(1) } != 1 { log("[unit] speed: this unit does not have what it needs"); v.stage = Stage::LeftOut }
+        return
+    }
+    if v.first != 0 && t.wrapping_sub(v.first) >= WELL_MS { v.first = 0; unit::write(SPEED_FILE, done.as_bytes()); }
+    if v.stage == Stage::LeftOut || t.wrapping_sub(since) < SPEED_MS || v.last != 0 && t.wrapping_sub(v.last) < SPEED_MS { return }
+    if !gps_now().is_some_and(|v| v >= DRIVES_KMH) { return }
+    if v.stage == Stage::New {
+        let under_way = concat!(env!("CARGO_PKG_VERSION"), " asks");
+        let kept = unit::read(SPEED_FILE);
+        if kept.as_deref() == Some(under_way.as_bytes()) { log("[unit] speed: left out, the app ended when it asked again"); v.stage = Stage::LeftOut; return }
+        if kept.as_deref() != Some(done.as_bytes()) {
+            if !unit::write(SPEED_FILE, under_way.as_bytes()) { v.stage = Stage::LeftOut; return }
+            v.first = t.max(1);
+        }
+        v.stage = Stage::Goes;
+        log("[unit] speed: asks again");
+    }
+    v.last = t.max(1);
+    if unsafe { ihu_x_speed_again(0) } == 1 { v.off = t.max(1) } else { log("[unit] speed: this unit does not have what it needs"); v.stage = Stage::LeftOut }
 }

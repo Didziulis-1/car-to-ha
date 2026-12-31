@@ -15,7 +15,7 @@ export global Theme {
 export struct Row { name: string, value: string }
 export struct Pair { left: Row, right: Row }
 
-// a button for Home Assistant. how: 0 as usual, 1 waits for the second tap, 2 is being sent, 3 done, 4 not done
+// a button. how: 0 as usual, 1 waits for the second tap, 2 is being sent, 3 done, 4 not done, 5 is on
 export struct Act { name: string, note: string, how: int }
 
 // The app's shared state. Whatever stands under an `if` is made anew each time, so it cannot live there.
@@ -35,9 +35,15 @@ export global State {
     in property <[Act]> first;              // those that the tile has room for
     in property <string> trouble;           // more about one that did not go well
     callback press(int);
-    in property <[Act]> tests;              // src/rear.rs, below those. Only kept up while its page is open
+    in property <[Act]> climate;            // src/climate.rs, below those. Only kept up while its page is open, as the next two
+    in property <string> climate-text;      // why one was not done
+    callback climate-press(int);
+    in property <[Act]> tests;              // src/controls.rs, at the end of the page
     in property <string> tested;            // what the test brought, or why it was not made
     callback try-out(int);
+    in property <[Act]> says;               // src/say.rs, below the climate
+    in property <string> said;
+    callback try-say(int);
 
     in property <string> ha-title: "Home Assistant";
     // Home Assistant settings, two-way with the fields; saved by save-settings()

@@ -25,7 +25,7 @@ pub fn known(t: &Telemetry, trip: &Report) -> Vec<Line> {
     let level = |n: i32| if n == 0 { "Off".into() } else { format!("Level {n}") };
     let set = |s| match s { settings::Set::Low => "LO".into(), settings::Set::High => "HI".into(), settings::Set::Degrees(d) => format!("{d:.1} °C") };
     let mut all = vec![
-        line("Speed", t.speed_kmh.map(|v| format!("{v:.0} km/h"))),
+        line(if t.car_speed.is_some() { "Speed (car)" } else if t.gps_kmh.is_some() { "Speed (GPS)" } else { "Speed" }, t.speed_kmh.map(|v| format!("{v:.0} km/h"))),
         line("Range", t.range_km.map(|v| format!("{v} km"))),
         line("Trip, or the last one", began.then(|| format!("{:.1} km", trip.metres / 1000.0))),
         line("Driving time", began.then(|| format!("{:.0} min", trip.seconds / 60.0))),
@@ -39,7 +39,7 @@ pub fn known(t: &Telemetry, trip: &Report) -> Vec<Line> {
         line("Climate", t.climate.map(|works| if works { "Working" } else { "Off, or a door is open" }.into())),
         line("Fan", choices::fan(&t.choices).map(level)),
         line("Seat heating, driver", choices::seat_heat_driver(&t.choices).map(level)),
-        line("Air from the vents (test)", t.vent_air.map(|v| format!("{v:.1} °C"))),
+        line("Air speed from the vents (test)", t.vent_air.map(|v| format!("{v:.0}"))),
         line("Average speed, this trip", t.averages[0].map(|v| format!("{v} km/h"))),
         line("Average speed, long time", t.averages[1].map(|v| format!("{v} km/h"))),
         line("Day or night", t.day.map(|day| if day { "Day" } else { "Night" }.into())),
