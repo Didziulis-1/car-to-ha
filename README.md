@@ -9,7 +9,7 @@ to [Home Assistant](https://www.home-assistant.io), over its REST API.
 car with a 3.0.** The gear is not found yet.
 [What was changed](docs/ihu-3.0.md).
 
-<img src="docs/screenshot-full.png" width="420" alt="Car to HA in full screen, with the car data open">
+<img src="docs/screenshot-full.png" width="420" alt="Car to HA in full screen, on the page with the buttons">
 
 *Car to HA in full screen, with made-up values. There is also [a dashboard for Home Assistant](#dashboard).*
 
@@ -47,12 +47,12 @@ it is shown only once. The user has to be an administrator, as Home Assistant le
 **3. Take it to the car.** Copy the file to a USB stick, at the top and not in a folder. It has to be called `CarToHa.txt`. Plug the stick in and open **Car to HA**. In full screen,
 the part *Home Assistant* then says *set up from the USB stick*.
 
-**4. Check it.** In *Home Assistant* press **Test**: it says whether the server and the token work, and changes nothing. The tile says *published ... ago* once data has arrived.
+**4. Check it.** On the page *Settings* press **Test**: it says whether the server and the token work, and changes nothing. The tile says *published ... ago* once data has arrived.
 
 **5. Delete `CarToHa.txt` from the stick.** The app has kept the settings. The token opens all of Home Assistant, so treat it like a password: make one for the car alone, which can be
 deleted alone, and never put your own file on GitHub. While the file is on the stick, it replaces the settings each time the app is started.
 
-Without a stick: open the app in full screen, tap **Home Assistant**, type the same values, turn on **Publish to Home Assistant** and press **Save**.
+Without a stick: open the app in full screen, tap **Settings** at the bottom, type the same values, turn on **Publish to Home Assistant** and press **Save**.
 
 ## Use
 
@@ -74,7 +74,7 @@ scripts (`turn_on`), buttons (`press`) and automations (`trigger`). With `ask`, 
 
 - Covers, locks, valves and alarms always ask. For a gate that is a switch or a script in Home Assistant, write `ask` yourself.
 - **Whoever sits in the car can press them.** Put nothing there that should need a key.
-- The first three are on the open tile too. All of them are at the top of the full screen.
+- The first three are on the open tile too. All of them are on the page *Buttons* of the full screen.
 - A tap is sent once. *No answer* means that it is not known whether it was done: look before you tap again. If there is no connection within 15 seconds, nothing is sent.
 - The file replaces all buttons: put it on the stick with all the lines you want, the server and the token too. With no `button` line in it, the buttons are gone.
 - They work also while **Publish to Home Assistant** is off.
@@ -150,24 +150,23 @@ Over the internet the connection is `https`, and the server's certificate is che
   (`binary_sensor.volvo_climate`; it is off too while a door is open for more than about five seconds). There is nothing yet that tells whether the engine runs.
 - Also sends the tyre pressures in bar (`sensor.volvo_tyre_1` to `_4`: front left, front right, rear left, rear right) and the fuel use of about the last
   kilometre (`sensor.volvo_fuel_last_km`, a test), if the unit gives them.
-- Listens for the oil level that the car tells the unit (`sensor.volvo_oil_level`, a test: not tried in a car yet, and it may bring nothing). As Volvo's manual says, it is right only on level
-  ground, when the engine has been off for five minutes, and 30 km after oil was filled in. The attribute `after_a_stop` says whether the car had been standing for five minutes when it
-  came, `stood_min` for how long, and `came` when. The app cannot see whether the ground is level or the engine was off. A reading from after a stop is not replaced by one from the way.
+- Shows the oil level in per cent (`sensor.volvo_oil_level`) and the warning that there is little fuel (`binary_sensor.volvo_low_fuel`), both tests and not tried in a car yet. The car tells them only
+  to the unit's own program `VehicleFunction.exe`, so once a minute the app looks at the two numbers in that program's memory. It only reads, and only if it is the very version of the program that is
+  known; else there are no values. As Volvo's manual says, the oil level is right only on level ground, when the engine has been off for five minutes, and 30 km after oil was filled in. The attribute
+  `after_a_stop` says whether the car had been standing for five minutes when a new number came, `stood_min` for how long, and `came` when; they are empty for the number that was already there when the
+  app started, which may be old. How much fuel there is does not come.
+- Shows the days and the distance until the next service (`sensor.volvo_service_days`, `sensor.volvo_service_distance`), tests too and not tried in a car yet. They come the same way out of the memory of the
+  unit's own program `Telematics.exe`, also only read, and only from the version that is known. Nothing is shown while both are 0, which they also are before the car has told them. Compare them with
+  *Services* on the car's own screen: whether the distance is in kilometres, and whether a number below 0 means overdue, is not known yet.
+- Takes a list of more numbers from Home Assistant, a test and not tried in a car yet: so a number that was found needs no new version of the app. It is a helper, a *Dropdown* with the name `Car to HA list`,
+  and optional. Each line says where in the memory of one of the unit's own programs a number is; the app only reads it, and only from the version of the program that the line was made for. It cannot run
+  anything or send anything to the car with it. How to write a line is in [docs/ihu-3.0.md](docs/ihu-3.0.md#the-list-of-more-numbers).
 - Asks the unit for four more things, all tests and not tried in a car yet, handed on as they come: the mileage that the navigation has (`sensor.volvo_nav_mileage`; compare it with
   the driver display), when one arrives (`sensor.volvo_arrival`, `none` without a route), the power mode (`sensor.volvo_power_mode`: 0, 1 or 3, meaning unknown) and the movement sensor
-  (`sensor.volvo_movement`: yaw, roll and pitch, likely how fast the car turns). The first two need Volvo's navigation. The last two are also kept beside each oil reading.
-- Keeps the last of about 150 other messages that the car tells the unit, if they reach the app (a test, not tried in a car yet): `sensor.volvo_car_messages`, each with its name and its
-  bytes as they came. Of them the odometer (`sensor.volvo_odometer`), the unit's supply voltage (`sensor.volvo_supply_voltage`), the door lock (`sensor.volvo_door_lock`), the gear selector
-  (`sensor.volvo_gear_selector`) and the usage mode (`sensor.volvo_usage_mode`) have sensors of their own. The kilometres and the volts are a guess; the last three are plain numbers,
-  as are the passenger seat, the parking climate and AdBlue (`sensor.volvo_passenger_seat`, `_parking_climate`, `_adblue`). The car's own speed is `sensor.volvo_car_speed`, and the warning that there is
-  little fuel `binary_sensor.volvo_low_fuel`: how many litres there are does not come.
-  Of the climate there are the defrosters (`sensor.volvo_windscreen_defroster`, `binary_sensor.volvo_rear_defroster`, `binary_sensor.volvo_mirror_defroster`) and `sensor.volvo_clean_zone`. `sensor.volvo_drive_mode` is likely the drive mode, as a number from 0 to 7, and `sensor.volvo_esc_sport` ESC Sport.
-  `sensor.volvo_parking_brake` is likely the parking brake, `sensor.volvo_trailer` whether a trailer is connected.
-- **Read battery voltage (test)**, a button under *Car data*: two taps have the unit measure two voltages, once (`sensor.volvo_battery_voltage` and `_2`). Which of them is the battery is not known:
-  compare them with a multimeter. It uses the command of the unit's own diagnosis, and it was not tried in a car yet. Use it only while
-  parked. It does nothing while the car moves, or before a message of the car has come. If the app ends during it, that version does not offer it again.
-- **Rear window heating (test)**, a button below it: two taps switch the heating of the rear window on, and off again after 15 seconds. It shows whether the app can switch anything in the car, and is
-  not tried in a car yet. Only while the car stands. If the app ends during the test, the heating may stay on: switch it off with the car's own button. These two tests are the only things the app sends towards the car.
+  (`sensor.volvo_movement`: yaw, roll and pitch, likely how fast the car turns). The first two need Volvo's navigation.
+- **Rear window heating (test)**, on the page *Buttons*, under *Test in the car*: two taps switch the heating of the rear window on, and off again after 15 seconds. It shows whether the app can switch
+  anything in the car, and is not tried in a car yet. The app gets no answer, so watch the lamp of the heating. Only while the car stands. If the app ends during the test, the heating may stay on: switch
+  it off with the car's own button. This test is the only thing the app sends towards the car.
 - `sensor.volvo_more_settings` and `sensor.volvo_equipment` have 161 more things that are set and 137 about how the car is equipped, as plain numbers whose meaning is mostly not known. Names, accounts
   and the VIN are left out on purpose.
 - Where the car was while it was offline is sent once there is a connection again, up to an hour of driving: `sensor.volvo_gps_late`, whose state is the time
@@ -181,8 +180,8 @@ Over the internet the connection is `https`, and the server's certificate is che
 - `sensor.volvo_log` has the app's log, in Home Assistant's history, so that no USB stick is needed to read it: new lines with each sending, and
   what was noted offline or before a crash as soon as there is a connection. It has no position, token or address. Its `text` is in UTC.
   To send no log, switch off **Send the log too** and press **Save**. What is noted meanwhile is not sent later either. A USB stick still gets all of it.
-- The full screen has two parts that a tap opens: **Home Assistant**, with the settings and how the last sending went, and **Car data**, with
-  everything the app has from the car: first what is identified, then the raw numbers.
+- The full screen has three pages, and a bar at the bottom that changes between them: **Buttons**, **Car**, with everything the app has from the car
+  (first what is identified, then the raw numbers), and **Settings**, with how the last sending went. A page scrolls as far as the finger goes, and does not run on.
 - Sends only what the car tells. Without the car's interface it shows no values, and sends only its log and its own state. A make-believe drive for the PC
   runs only if the data folder has a file `demo.txt`.
 

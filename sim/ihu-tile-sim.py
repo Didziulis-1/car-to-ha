@@ -42,6 +42,18 @@ GL_SET = {'viewport': (0xBA2, 4), 'program': (0x8B8D, 1), 'array buffer': (0x889
           'texture': (0x8069, 1), 'unpack alignment': (0xCF5, 1)}
 
 
+# what Home Assistant has as the list of src/list.rs, with --list NAME
+SERVICE = 'telematics.exe | C5BC4=E59F3004 C5BC8=E5930000 C5BD0=1A540C | 1A540C:160014 > 14:120824 > 2C:131544 > 2CC:12C7CC >'
+OIL = 'VehicleFunction.exe | 12730=E59F4050 12734=E5940000 12788=DBFDC | DBFDC >'
+LISTS = {'good': ['car-to-ha-list 1', f'x_days | Days, listed | d | {SERVICE} 30 | i32', f'x_half | Half the way | km | {SERVICE} 34 | i16 x0.5', f'x_oil | Oil, listed | % | {OIL} 1C0 | u8 not0 not120'],
+         'other': ['car-to-ha-list 1', f'x_days | Days, listed | d | {SERVICE} 30 | i32', f'x_low | Low, listed | - | {OIL} 1A8 | u8'],
+         # the line of docs/ihu-3.0.md
+         'docs': ['car-to-ha-list 1', 'list_test | Test, days to service | d | telematics.exe | C5BC4=E59F3004 C5BC8=E5930000 C5BD0=1A540C B7F64=E5900014 1380C=E590302C 33334=E59032CC 309A8=E30D3B87 26870=E5801030 | 1A540C:160014 > 14:120824 > 2C:131544 > 2CC:12C7CC > 30 | i32 not0'],
+         'none': ['car-to-ha-list 1'], 'newer': ['car-to-ha-list 2', 'whatever'],
+         'broken': ['car-to-ha-list 1', 'x_a | too | short', f'speed | Speed | - | {OIL} 1C0 | u8', f'x_b | B "quoted" | - | {OIL} 1C0 | u8', 'x_c | C | - | nk.exe | 1000=1 1004=2 1008=3 | 10 | u32', 'x_d | D | - | diag.exe | 1000=1 | 10 | u32',
+                    f'x_e | E | - | {OIL} zz | u8', f'x_f | F | - | {OIL} 1C3 | u16', f'x_g | G | - | {OIL} 1C0 | bool', f'range | Range | - | {OIL} 1C0 | u8', f'x_ok | Good one | - | {OIL} 1C0 | u8', f'x_ok | Again | - | {OIL} 1A8 | u8']}
+
+
 class TileSim(S.Sim):
     def __init__(self, o):
         self.package = f'\\HDD3\\Qt\\0x{o.id:08X}\\'
@@ -52,6 +64,7 @@ class TileSim(S.Sim):
         self.drags = sorted(o.drag)
         self.signals = sorted(o.signal)
         self.holds = sorted(o.hold)
+        self.strokes = sorted(o.stroke)
         self.mods, self.down = {}, False
         self.turn, self.cpus, self.gui = threading.RLock(), [], threading.get_ident()
         super().__init__(o)
@@ -133,10 +146,10 @@ class TileSim(S.Sim):
             return self.o.real_net and getattr(self, 'net_' + name, None) or getattr(self, 'ws2_' + name, None)
         if dll == VIC and self.o.car:
             return getattr(self, 'v_' + name.split('@@')[0].lstrip('?').replace('@', '_'), None) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
-        if dll == DEV: return {'??0NSubCpuEventCallback@@QAA@XZ': self.d_make, '??0NSubCpuSystem@@QAA@XZ': self.d_sender,
-                                 '?SendCmd@NSubCpuSystem@@QAA?AW4NSUBCPU_SEND_RET@@KPAXK@Z': self.d_send,
+        if dll == DEV: return {'??0NSubCpuSystem@@QAA@XZ': self.d_sender, '?SendCmd@NSubCpuSystem@@QAA?AW4NSUBCPU_SEND_RET@@KPAXK@Z': self.d_send,
                                  '??0NDeviceLibInitializer@@QAA@XZ': self.d_init_make,
                                  '?Initialize@NDeviceLibInitializer@@QAAXXZ': self.d_init}.get(name) if name.split('@')[0].lstrip('?') not in self.o.no_export else None
+        if dll == 'toolhelp.dll': return getattr(self, 't_' + name, None) if name not in self.o.no_export else None
         if dll == APS:
             short = {'??0': 'make', '??1': 'unmake'}.get(name[:3]) or name.split('@')[0].lstrip('?')
             if short in self.o.no_export: return None
@@ -245,10 +258,13 @@ class TileSim(S.Sim):
             if action and self.o.services > 1: status = self.o.services
             body = b'{"message":"API running."}' if get and not self.o.other_server else b'{"a":1}'
             if len(rest) < n: break
+            if b'car_to_ha_list' in rest[:n]:
+                name = next((v for t, v in reversed(self.o.list) if t <= self.now()), None)
+                body = '\n'.join(LISTS[name] + ['end']).encode() if name else b''
             print('sim: sent', (head + b' |  | ' + rest[:n]).decode().replace('\r\n', ' | '))
             so['in'] = rest[n:]
             if action and self.o.services == 1: continue
-            out += f'HTTP/1.1 {status} X\r\n'.encode() + (b'Transfer-Encoding: chunked\r\n\r\n%x\r\n%b\r\n2;x=y\r\n%b\r\n0\r\n\r\n' % (len(body) - 2, body[:-2], body[-2:]) if so['tls'] else b'Content-Length: %d\r\n\r\n%b' % (len(body), body))
+            out += f'HTTP/1.1 {status} X\r\n'.encode() + (b'Transfer-Encoding: chunked\r\n\r\n%x\r\n%b\r\n2;x=y\r\n%b\r\n0\r\n\r\n' % (len(body) - 2, body[:-2], body[-2:]) if so['tls'] and len(body) > 2 else b'Content-Length: %d\r\n\r\n%b' % (len(body), body))
         return out
     def ws2_send(self, s, buf, length, flags, *_):
         so, data = self._ws2socks[s], self.rd(buf, length)
@@ -325,50 +341,74 @@ class TileSim(S.Sim):
             return n if kind == 'H' else 0xABCD0000 | n if kind == 'F' else 0xABCDEF00 | n
         return get
     def s_GetTirePressure(self, this, which, *_): self.aps(this); return 0xABCDEF00 | self.o.fuel[3] + which
-    # ---- NDeviceLib.dll, with --oil: the messages of the car. Its object calls nothing good until the app has put its own functions in
-    def d_make(self, this, *_):
-        if this % 4: self.problem('the object for the messages is not aligned')
-        if hasattr(self, '_listener'): self.problem('it listens twice')
-        self.w32(this, 0xDEAD0000); self._listener = this; return this
-    # NDeviceLibInitializer: made once and Initialize()d, which is what opens the channel; the real library does nothing good
-    # until then, so no message comes before it. The app must plant the callback first, then open the channel.
+    # ---- the programs that run, and the memory of two of them: VehicleFunction.exe with --vehicle, Telematics.exe with --service. They can only be looked at ----
+    TABLE = 0x2A5010                                     # where the first one's table of numbers lies
+    CODE = {0x12730: 0xE59F4050, 0x12734: 0xE5940000, 0x12788: 0x000DBFDC, 0x13E0C: 0xE5953000, 0x13E10: 0xE7803106, 0x796B4: 0xE1A030C3,
+            0x796F4: 0xE3A01070, 0x796F8: 0xEBFE69C0, 0x79320: 0xE3A0106A, 0x79324: 0xEBFE6AB5}
+    OBJECTS = ((0x1A540C, 0x3B0010, 0x160014), (0x3B0010 + 0x14, 0x3B1020, 0x120824), (0x3B1020 + 0x2C, 0x3B2030, 0x131544), (0x3B2030 + 0x2CC, 0x3B4040, 0x12C7CC))
+    CODE_2 = {0xC5BC4: 0xE59F3004, 0xC5BC8: 0xE5930000, 0xC5BD0: 0x001A540C, 0xB7F64: 0xE5900014, 0x1380C: 0xE590302C, 0x33334: 0xE59032CC,
+              0x309A8: 0xE30D3B87, 0x309B4: 0xE30D3B88, 0x26870: 0xE5801030, 0x26878: 0xE5801034}
+    def t_CreateToolhelp32Snapshot(self, what, of, *_):
+        if (what, of) != (0x40000002, 0): self.problem(f'the programs are listed with {what:#x}')
+        lists = self.__dict__.setdefault('_lists', {})
+        h = 0x6100 + 4 * len(lists); lists[h] = 0
+        return h
+    def t_CloseToolhelp32Snapshot(self, h, *_): self._lists[h] = None; return 1
+    def t_Process32First(self, h, p, *_):
+        if self.r32(p) != 564: self.problem('the size of an entry is not given')
+        names = [(0x400, 'NK.EXE'), (0x401, 'VehicleFunctionX.exe')] + [(0x402, 'VehicleFunction.exe')] * (self.o.vehicle is not None) + [(0x403, 'Telematics.exe')] * (self.o.service is not None) + [(0x404, 'HMIManager.exe')]
+        i = self._lists[h]
+        if i >= len(names): self.last_error = 18; return 0
+        self.w32(p + 8, names[i][0]); self.wr(p + 36, (names[i][1] + '\0').encode('utf-16-le'))
+        self._lists[h] += 1
+        return 1
+    t_Process32Next = t_Process32First
+    def OpenProcess(self, access, inherit, number, *_):
+        if access not in (0, 0x410) or inherit: self.problem(f'a program is opened with {access:#x}, more than a look needs')
+        if number not in (0x402, 0x403): self.problem('another program is opened')
+        if self.o.vehicle_refused if number == 0x402 else self.o.service_refused: self.last_error = 5; return 0
+        opened = self.__dict__.setdefault('_opened', {})
+        if number in opened.values(): self.problem('it is opened again before it was closed')
+        class Program:
+            def close(program): opened.pop(program.handle)
+        program = Program()
+        program.handle = self.handle(program)
+        opened[program.handle] = number
+        return program.handle
+    def ReadProcessMemory(self, h, at, to, n, got, *_):
+        number = getattr(self, '_opened', {}).get(h)
+        if not number: self.problem('something else than the program is read'); return 0
+        if self.o.vehicle_crash if number == 0x402 else self.o.service_crash: raise S.GuestExit(5)
+        one, two = next((v for t, *v in reversed(self.o.vehicle if number == 0x402 else self.o.service) if t <= self.now()), (None, 0))
+        if number == 0x402:
+            memory = {**self.CODE, 0xDBFDC: 0 if one is None else self.TABLE, self.TABLE + 0x1C0: one or 0, self.TABLE + 0x1A8: two}
+            if self.o.vehicle_other: memory[0x12788] += 0x10
+        else:
+            memory = {**self.CODE_2, self.OBJECTS[3][1] + 0x30: one or 0, self.OBJECTS[3][1] + 0x34: two}
+            for where, there, kind in self.OBJECTS: memory[where], memory[there] = there, kind
+            if one is None: memory[self.OBJECTS[2][0]] = 0                       # there is no booking
+            if self.o.service_astray: memory[self.OBJECTS[2][1]] = 0x131000      # it is something else
+            if self.o.service_other: memory[0xC5BD0] += 0x10
+        if n != 4 or at not in memory: self.problem(f'{n} bytes at {at:#x} are read, which nobody needs'); self.last_error = 299; return 0
+        self.w32(to, memory[at] & 0xFFFFFFFF); self.w32(got, 4)
+        return 1
+
+    # ---- NDeviceLib.dll, with --sender: for the test that sends. The channel has to be opened first ----
     def d_init_make(self, this, *_):
         if hasattr(self, '_init'): self.problem('the initializer is made twice')
         self._init = this; return this
     def d_init(self, this, *_):
         if getattr(self, '_init', None) != this: self.problem('Initialize is called on something other than the initializer object')
-        if not hasattr(self, '_listener'): self.problem('the channel is opened before the callback was planted')
-        self._opened = True; return 0
-    def messages(self):
-        """another message each second, and the oil level when --oil says so"""
-        if not hasattr(self, '_listener') or not getattr(self, '_opened', False) or self.now() < getattr(self, '_next_message', 0): return
-        self._next_message = self.now() + 1
-        if self.o.oil_crash: raise S.GuestExit(5)
-        due = [n for t, n in self.o.oil if t <= self.now()]
-        new, self._oil_told = due[getattr(self, '_oil_told', 0):], len(due)
-        said = [m for t, *m in self.o.say if t <= self.now()]
-        answers, self._volts = getattr(self, '_volts', []), []
-        fresh, self._said = said[getattr(self, '_said', 0):], len(said)
-        for number, data in [(0xAE99, b'\1')] + [(0xAF8B, bytes([n])) for n in new] + fresh + answers:
-            at = self.alloc(64)
-            self.wr(at + 32, data); self.wr(at, struct.pack('<8I', 0xDEAD0000, 1, 2, 3, 4, number, len(data), at + 32))
-            self.todo.append((self.r32(self.r32(self._listener) + 4), self._listener, at))
-    # what the app may send there: the four of the voltage test and the two of the rear window, each that begins before the one that ends
+        self._channel = True; return 0
     def d_sender(self, this, *_): self.wr(this, b'\x5E' * 8); self._sender = this; return this
     def d_send(self, this, number, data, n, *_):
-        what = self.rd(data, n) if n in (1, 2) else b''
+        what = self.rd(data, n) if n == 1 else b''
         print(f'sim: sent to the car {number:X} {what.hex()}')
         if this != getattr(self, '_sender', None): self.problem('a command is sent with something else than the object')
-        if (number, what) in ((0xA80A, b'\0'), (0xA80A, b'\1')):
-            if self.o.rear_crash: raise S.GuestExit(5)
-            if self.o.rear is not None: self.__dict__.setdefault('_volts', []).append((0xA886, bytes([self.o.rear if what[0] else 0])))
-            return 0
-        if number != 0xD303 or what not in (b'\x10\0', b'\x10\1', b'\x09\0', b'\x09\1'): self.problem('this is never to be sent')
-        elif (what[1] == 0) != (getattr(self, '_measures', None) is None) or what[1] and what[0] != self._measures: self.problem('the measurements are not begun and ended in turn')
-        else: self._measures = None if what[1] else what[0]
-        if self.o.volts_crash: raise S.GuestExit(5)
-        if what[1:] == b'\0' and self.o.volts: self.__dict__.setdefault('_volts', []).append((0xD384, bytes([what[0], self.o.volts[what[0] == 9]])))
-        return 0
+        if not hasattr(self, '_channel'): self.problem('a command is sent before the channel was opened')
+        if number != 0xA80A or what not in (b'\0', b'\1'): self.problem('this is never to be sent')
+        if self.o.rear_crash: raise S.GuestExit(5)
+        return 1 if what == b'\0' and self.o.rear_stuck else 0
     # ---- the rest of QtVictoriaIF.dll: with --unit it answers, without it is there and says nothing ----
     def call(self, function, *args):
         """the app's function, with more than the four words that the loop hands over: a struct by value lies on the stack"""
@@ -428,7 +468,6 @@ class TileSim(S.Sim):
         return 0
     def fixes(self):
         """a position every second, from a car that stands or goes straight on"""
-        self.messages()
         if self.now() < getattr(self, 'next_fix', 1e9): return
         self.next_fix = self.now() + 1
         (lat, lon), (kmh, deg) = self.o.car, self.o.car_moves if self.now() >= self.o.car_starts else (0, 0)
@@ -496,7 +535,7 @@ class TileSim(S.Sim):
     def LoadLibraryW(self, name, *_):
         n = self.wstr(name).lower()
         if any(x in n for x in ('physicalmemory', 'ipilib', 'iccom_if', 'shm.dll', 'vehiclefunction')): self.problem(f'{n} is not to be loaded')
-        if n in self.o.without or (n == APS and not self.o.settings) or (n == DEV and self.o.oil is None):
+        if n in self.o.without or (n == APS and not self.o.settings) or (n == DEV and not self.o.sender):
             self.last_error = 126
             return 0
         self.mods[0x5000 + len(self.mods)] = n
@@ -504,6 +543,7 @@ class TileSim(S.Sim):
 
     def GetProcAddressW(self, mod, name, *_):
         dll, fn = self.mods[mod], self.wstr(name)
+        if fn == 'WriteProcessMemory': self.problem('nothing is ever written there')
         if not self.find(dll, fn):
             if fn.split('@')[0].lstrip('?') not in self.o.no_export: self.problem(f'{dll} stand-in has no {fn}')
             return 0
@@ -750,6 +790,12 @@ class TileSim(S.Sim):
                 self.touch(1, x0, y0)
                 self.path_later(t + s, x1, y1, False)
                 self.path_later(t + s + 0.05, x1, y1, True)
+            while self.strokes and self.strokes[0][0] <= t:
+                at, x, y, *steps = self.strokes.pop(0)
+                self.touch(1, x, y)
+                for i in range(0, len(steps), 2):
+                    at += steps[i] / 1000; y += steps[i + 1]
+                    self.path_later(at, x, y, i + 2 >= len(steps))
             while self.later and self.later[0][0] <= t:
                 _, x, y, last = self.later.pop(0)
                 self.touch(2, x, y)
@@ -793,6 +839,7 @@ def main():
     ap.add_argument('--id', type=lambda s: int(s, 0), default=0xB5)
     ap.add_argument('--tap', action='append', default=[], type=nums(3), metavar='T,X,Y')
     ap.add_argument('--drag', action='append', default=[], type=nums(5), metavar='T,X0,Y0,X1,Y1')
+    ap.add_argument('--stroke', action='append', default=[], type=lambda v: [float(n) for n in v.split(',')], metavar='T,X,Y,MS,DY,...', help='press, then after each MS move by DY, release: touches as uneven as a busy unit gives them')
     ap.add_argument('--hold', action='append', default=[], type=nums(6), metavar='T,X0,Y0,X1,Y1,SECONDS', help='press, wait, slide to the second place, release')
     ap.add_argument('--state', action='append', default=[], type=nums(2), metavar='T,2|3|4', help='the HMI collapses the tile, opens it, or gives the full screen')
     ap.add_argument('--shot', action='append', default=[], type=lambda s: (float(s.split(',', 1)[0]), s.split(',', 1)[1]), metavar='T,FILE.png')
@@ -816,17 +863,23 @@ def main():
     ap.add_argument('--climate-off', type=float, default=1e9, metavar='T')
     ap.add_argument('--climate-on', type=float, default=1e9, metavar='T', help='when it is on again; its air is zero for two seconds more')
     ap.add_argument('--choose', action='append', default=[], type=lambda s: s.split(','), metavar='T,NAME,N', help='from then on the function NAME of AppSettingLib.dll gives N')
-    ap.add_argument('--oil', type=lambda s: [(float(t), int(n)) for t, n in (x.split('=') for x in s.split(',') if x)], metavar='T=N,...', help='the unit has NDeviceLib.dll, and the car sends N at T')
+    ap.add_argument('--vehicle', type=lambda s: [(float(t), *([None, 0] if v == 'none' else [int(n) for n in v.split('/')])) for t, v in (x.split('=') for x in s.split(','))], metavar='T=OIL/LOW,...', help="the unit's VehicleFunction.exe runs, and from T on has this oil level and this warning; none: no table yet")
+    ap.add_argument('--list', action='append', default=[], type=lambda s: (float(s.split(',')[0]), s.split(',')[1]), metavar='T,NAME', help='from T on Home Assistant has this one of LISTS')
+    ap.add_argument('--service', type=lambda s: [(float(t), *([None, 0] if v == 'none' else [int(n) for n in v.split('/')])) for t, v in (x.split('=') for x in s.split(','))], metavar='T=DAYS/DISTANCE,...', help='the same for Telematics.exe and the next service; none: it has no booking')
+    ap.add_argument('--service-other', action='store_true')
+    ap.add_argument('--service-astray', action='store_true', help='one of its objects is of another class')
+    ap.add_argument('--service-refused', action='store_true')
+    ap.add_argument('--service-crash', action='store_true')
+    ap.add_argument('--vehicle-other', action='store_true', help='it is another version of it')
+    ap.add_argument('--vehicle-refused', action='store_true', help='the unit does not let it be opened')
+    ap.add_argument('--vehicle-crash', action='store_true', help='looking into it ends the program')
     ap.add_argument('--unit', type=lambda s: [int(s.split(',')[0]), int(s.split(',')[1]), float(s.split(',')[2])], metavar='POWER,MILEAGE,DISTANCE', help='the library for apps answers with these, and with a movement; DISTANCE 0: no route')
     ap.add_argument('--unit-other', action='store_true', help='it is another version of it: its functions lie elsewhere')
     ap.add_argument('--unit-crash', metavar='WHAT', help='asking for the power, the movement, the arrival or the mileage ends the program')
-    ap.add_argument('--say', action='append', default=[], type=lambda s: (float(s.split(',')[0]), int(s.split(',')[1], 16), bytes.fromhex(s.split(',')[2])), metavar='T,NUMBER,BYTES', help='with --oil: the car sends this message at T; in order of time')
-    ap.add_argument('--volts', type=lambda s: [int(n) for n in s.split(',')], metavar='FIRST,SECOND', help='with --oil: what the two measurements bring, in tenths of a volt')
-    ap.add_argument('--rear', type=int, metavar='N', help='with --oil: what the car answers when the rear window heating is switched on; 1: it is on')
+    ap.add_argument('--sender', action='store_true', help='the unit has NDeviceLib.dll')
+    ap.add_argument('--rear-stuck', action='store_true', help='the unit does not take the command to switch it off')
     ap.add_argument('--rear-crash', action='store_true', help='switching it on ends the program')
-    ap.add_argument('--volts-crash', action='store_true', help='the first command ends the program')
     ap.add_argument('--more-crash', metavar='FUNCTION', help='asking for this one of AppSettingLib.dll ends the program')
-    ap.add_argument('--oil-crash', action='store_true', help='the first message ends the program')
     ap.add_argument('--choice-crash', action='store_true', help='asking for such a one ends the program')
     ap.add_argument('--services', type=int, default=0, help='what an action of Home Assistant is answered with; 1: not at all')
     ap.add_argument('--set-temperature', type=int, default=-5, metavar='N', help="the driver's, as the library gives it")

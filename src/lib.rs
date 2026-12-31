@@ -18,14 +18,15 @@ mod choices;
 mod ha;
 mod journal;
 mod late;
+mod list;
 mod more;
 mod motion;
 mod oil;
+mod peek;
 mod probe;
+mod service;
 mod settings;
-mod signals;
 mod trip;
-mod voltage;
 mod rear;
 
 const SCALE: f32 = 1.4; // as in build.rs
@@ -59,10 +60,13 @@ fn log(s: &str) { let w: Vec<u16> = s.encode_utf16().chain([0]).collect(); unsaf
 #[panic_handler] fn panic(i: &core::panic::PanicInfo) -> ! { log(&format!("[ui] {i}")); unsafe { host_fail() } }
 fn now() -> u32 { unsafe { GetTickCount() } }
 
+/// Slint's clock is this many milliseconds ahead, see app_touch.
+static LIFTED: AtomicU32 = AtomicU32::new(0);
+
 struct Unit { window: Rc<MinimalSoftwareWindow>, start: u32 }
 impl Platform for Unit {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> { Ok(self.window.clone()) }
-    fn duration_since_start(&self) -> Duration { Duration::from_millis(now().wrapping_sub(self.start) as u64) }
+    fn duration_since_start(&self) -> Duration { Duration::from_millis(now().wrapping_sub(self.start) as u64 + LIFTED.load(Relaxed) as u64) }
 }
 
 #[derive(Default)]
@@ -184,6 +188,7 @@ fn look_at_stick(ui: &Main) {
         }
         Err(why) => {
             s.set_ha_title(format!("CarToHa.txt on the USB stick: {why}").into());
+            s.set_page(2);
             log(&format!("[ha] CarToHa.txt: {why}"));
         }
     }
@@ -230,9 +235,10 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     ui.on_open_full(|| unsafe { host_full_screen() });
     load_settings(&ui);
+    if HA_CONFIGURED.load(Relaxed) == 0 { ui.global::<State>().set_page(2) } // nothing works before that
     buttons::load();
     ui.global::<State>().on_press(|i| { buttons::tap(i as usize); TAPPED.store(true, Relaxed) });
-    ui.global::<State>().on_try_out(|i| { if i == 0 { voltage::tap(&|s| log(s)) } else { rear::tap(&|s| log(s)) } TAPPED.store(true, Relaxed) });
+    ui.global::<State>().on_try_out(|_| { rear::tap(&|s| log(s)); TAPPED.store(true, Relaxed) });
     let weak = ui.as_weak();
     ui.global::<State>().on_save_settings(move || {
         let Some(ui) = weak.upgrade() else { return };
@@ -279,6 +285,13 @@ fn typed(ui: &Main) -> Result<ha::Config, &'static str> {
         (2, Touch::Still(x0, y0)) if (x - x0).abs().max((y - y0).abs()) < STILL => return,
         (2, _) => a.touch.set(Touch::Moving),
         _ => {}
+    }
+    // When a finger is lifted, Slint flings the page on with the speed of the last few touches. A busy unit gives those in
+    // bursts, which looks like a very fast finger: a short drag threw the page to its end (0.9.13). A finger that has
+    // rested for 40 ms does not fling, so for Slint every one has: the page goes as far as the finger, and no further.
+    if kind != 1 && kind != 2 && a.touch.get() == Touch::Moving {
+        LIFTED.fetch_add(50, Relaxed);
+        slint::platform::update_timers_and_animations();
     }
     // a still finger is released where it was pressed
     let (x, y) = match a.touch.get() { Touch::Still(x0, y0) => (x0, y0), _ => (x, y) };
@@ -425,11 +438,10 @@ fn show_buttons(st: &State) {
     show(&st.get_first(), all[..all.len().min(3)].to_vec(), |m| st.set_first(m));
     show(&st.get_buttons(), all, |m| st.set_buttons(m));
     st.set_trouble(buttons::trouble().into());
-    if st.get_car_open() {
-        let (tests, texts): (Vec<Act>, Vec<String>) = [voltage::shown(), rear::shown()].into_iter()
-            .map(|((name, note, how), text)| (Act { name: name.into(), note: note.into(), how }, text)).unzip();
-        show(&st.get_tests(), tests, |m| st.set_tests(m));
-        st.set_tested(texts.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n").into());
+    if st.get_page() == 0 {
+        let ((name, note, how), text) = rear::shown();
+        show(&st.get_tests(), alloc::vec![Act { name: name.into(), note: note.into(), how }], |m| st.set_tests(m));
+        st.set_tested(text.into());
     }
 }
 
@@ -501,7 +513,7 @@ fn publish_tick() {
     static EVERY: AtomicU32 = AtomicU32::new(10_000);
     static SOON: AtomicBool = AtomicBool::new(false);
     let t = now();
-    if telemetry::news() | choices::news() | oil::news() | probe::news() | signals::news() | voltage::news() { SOON.store(true, Relaxed) }
+    if telemetry::news() | choices::news() | oil::news() | service::news() | list::news() | probe::news() { SOON.store(true, Relaxed) }
     let wait = if SOON.load(Relaxed) { AGAIN_SOON_MS } else { EVERY.load(Relaxed) };
     let gone = t.wrapping_sub(LAST.load(Relaxed));
     // not after a failure: that has its own pace, below
@@ -529,12 +541,14 @@ fn publish_tick() {
     extra.extend(journal);
     extra.extend(off.iter().cloned());
     let failed = snap.clone();
+    let list = list::due();
     log("[ha] sending");
-    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending, &extra), move |news| {
+    let started = unit::background(move |_| ha::publish(&cfg, &snap, &sending, &extra, list), move |news| {
         if let unit::News::Done(r) = news {
             BUSY.store(false, Relaxed);
             match r {
-                Ok(()) => {
+                Ok(list) => {
+                    if let Some(list) = list.filter(|_| same_server(&asked)) { list::answered(&list, &|s| log(s)) }
                     let last = HA_WHEN.load(Relaxed);
                     if last != 0 { let h = &mut TOLD.0.borrow_mut().health; h.longest_gap_s = h.longest_gap_s.max(now().wrapping_sub(last) / 1000) }
                     HA_FAILS.store(0, Relaxed);
@@ -583,11 +597,11 @@ static STARTED: AtomicU32 = AtomicU32::new(0);
     if let Some(line) = telemetry::watch() { log(&line) }
     settings::beat(&|s| log(s));
     choices::beat(&|s| log(s));
-    signals::beat(&|s| log(s));
     oil::beat(&|s| log(s));
+    service::beat(&|s| log(s));
+    list::beat(&|s| log(s));
     probe::beat(&|s| log(s));
     more::beat(&|s| log(s));
-    voltage::beat(&|s| log(s));
     rear::beat(&|s| log(s));
     press_tick();
     test_tick();
@@ -621,14 +635,14 @@ static TAPPED: AtomicBool = AtomicBool::new(false); // a button: its new look is
         let st = a.ui.global::<State>();
         if TAPPED.swap(false, Relaxed) || t.wrapping_sub(BUTTONS.load(Relaxed)) >= 100 { BUTTONS.store(t, Relaxed); show_buttons(&st) }
         // at once when the list was opened for the first time
-        if t.wrapping_sub(UI.load(Relaxed)) >= 500 || st.get_car_open() && st.get_known().row_count() == 0 {
+        if t.wrapping_sub(UI.load(Relaxed)) >= 500 || st.get_page() == 1 && st.get_known().row_count() == 0 {
             UI.store(t, Relaxed);
             let snap = telemetry::sample();
             st.set_source(source_text().into());
             st.set_range(snap.range_km.map_or("—".into(), |v| format!("{v} km").into()));
             st.set_speed(snap.speed_kmh.map_or("—".into(), |v| format!("{v:.0} km/h").into()));
             st.set_heading(snap.heading_deg.map_or("—".into(), |v| heading_text(v).into()));
-            if st.get_car_open() {
+            if st.get_page() == 1 {
                 let row = |(name, value): car_list::Line| Row { name: name.into(), value: value.into() };
                 show(&st.get_known(), car_list::known(&snap, &telemetry::trip()).into_iter().map(row).collect(), |m| st.set_known(m));
                 let mut raw = car_list::raw(&snap).into_iter().map(row);

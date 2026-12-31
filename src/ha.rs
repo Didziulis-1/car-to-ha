@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use crate::{choices, http, more, signals, voltage};
+use crate::{choices, http, list, more, oil, service};
 use crate::settings::{self, Set};
 use crate::telemetry::{any_open, hex, Telemetry, BOOT, ROOF, SEATS, WINDOWS};
 use crate::trip::{iso, Report};
@@ -202,8 +202,16 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     add("sensor", "app", format!("\"{}\"", if health.shown { "on screen" } else { "hidden" }), format!(
         "\"version\":\"{}\",\"failed_on_screen\":{},\"failed_hidden\":{},\"last_failure\":\"{}\",\"longest_gap_s\":{},\"running_min\":{},\"icon\":\"mdi:car-connected\",\"friendly_name\":\"Car to HA\"",
         env!("CARGO_PKG_VERSION"), health.failed_shown, health.failed_hidden, health.last_failure, health.longest_gap_s, health.running_min));
-    if let Some((oil, percent)) = t.oil.and_then(|o| Some((o, o.percent()?))) {
-        add("sensor", "oil_level", format!("{percent:.1}"), format!("{},\"unit_of_measurement\":\"%\",\"icon\":\"mdi:oil-level\",\"friendly_name\":\"Oil level (test)\"", oil.json()));
+    if let Some(o) = &t.oil {
+        add("sensor", "oil_level", format!("{}", o.percent), format!("{},\"unit_of_measurement\":\"%\",\"icon\":\"mdi:oil-level\",\"friendly_name\":\"Oil level (test)\"", o.json()));
+    }
+    if let Some(low) = oil::low_fuel() {
+        add("binary_sensor", "low_fuel", on(low), "\"device_class\":\"problem\",\"icon\":\"mdi:gas-station-off\",\"friendly_name\":\"Low fuel (test)\"".into());
+    }
+    // the car's distance may be in miles, so it has no unit
+    if let Some(s) = service::value() {
+        add("sensor", "service_days", format!("{}", s.days), "\"unit_of_measurement\":\"d\",\"icon\":\"mdi:calendar-clock\",\"friendly_name\":\"Days to service (test)\"".into());
+        add("sensor", "service_distance", format!("{}", s.distance), "\"icon\":\"mdi:car-wrench\",\"friendly_name\":\"Distance to service (test)\"".into());
     }
     // src/probe.rs: what they mean is not known for sure, so they have no unit
     let mut test = |name: &str, state: String, more: String, icon: &str, what: &str| add("sensor", name, state, format!("{more}\"icon\":\"mdi:{icon}\",\"friendly_name\":\"{what} (test)\""));
@@ -211,34 +219,8 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     if let Some([yaw, roll, pitch]) = t.unit.movement { test("movement", format!("\"{yaw} {roll} {pitch}\""), format!("\"yaw\":{yaw},\"roll\":{roll},\"pitch\":{pitch},"), "axis-arrow", "Movement sensor") }
     if let Some(a) = &t.unit.arrival { test("arrival", a.time().map_or("\"none\"".into(), |s| format!("\"{s}\"")), a.json() + ",", "map-clock", "Arrival") }
     if let Some(n) = t.unit.mileage { test("nav_mileage", format!("{n}"), format!("\"direction\":{},\"speed\":{},", t.unit.beside[0], t.unit.beside[1]), "counter", "Mileage, from the navigation") }
-    // src/signals.rs: messages of the car. The numbers as they are, but for those whose unit is likely
-    if let Some(n) = signals::odometer() { test("odometer", format!("{n}"), "\"unit_of_measurement\":\"km\",\"device_class\":\"distance\",".into(), "counter", "Odometer, from the car") }
-    if let Some((raw, v)) = signals::supply() { test("supply_voltage", format!("{v:.1}"), format!("\"unit_of_measurement\":\"V\",\"device_class\":\"voltage\",\"raw\":{raw},"), "car-battery", "Supply voltage of the unit") }
-    if let Some((state, cause)) = signals::lock() { test("door_lock", format!("{state}"), format!("\"cause\":{cause},"), "car-door-lock", "Door lock") }
-    if let Some(v) = signals::speed() { test("car_speed", format!("{v:.0}"), "\"unit_of_measurement\":\"km/h\",\"device_class\":\"speed\",".into(), "speedometer", "Speed, from the car") }
-    for (n, name, icon, what) in [
-        (signals::selector(), "gear_selector", "car-shift-pattern", "Gear selector"), (signals::usage(), "usage_mode", "car-key", "Usage mode"),
-        (signals::passenger_seat(), "passenger_seat", "car-seat", "Passenger seat"), (signals::parking_climate(), "parking_climate", "car-clock", "Parking climate"),
-        (signals::drive_mode(), "drive_mode", "car-shift-pattern", "Drive mode"), (signals::esc_sport(), "esc_sport", "car-traction-control", "ESC Sport"),
-        (signals::parking_brake(), "parking_brake", "car-brake-parking", "Parking brake"), (signals::trailer(), "trailer", "truck-trailer", "Trailer"),
-        (signals::windscreen_defroster(), "windscreen_defroster", "car-defrost-front", "Windscreen defroster"), (signals::clean_zone(), "clean_zone", "air-filter", "CleanZone"),
-        (signals::adblue(), "adblue", "water", "AdBlue"),
-    ] {
-        if let Some(n) = n { test(name, format!("{n}"), String::new(), icon, what) }
-    }
-    if let Some(v) = voltage::value() {
-        for (i, name, what) in [(0, "battery_voltage", "Voltage, first"), (1, "battery_voltage_2", "Voltage, second")] {
-            if let Some(n) = v.volts(i) { test(name, format!("{n:.1}"), v.json() + ",\"unit_of_measurement\":\"V\",\"device_class\":\"voltage\",", "car-battery", what) }
-        }
-    }
-    if let Some(low) = signals::low_fuel() {
-        add("binary_sensor", "low_fuel", on(low), "\"device_class\":\"problem\",\"icon\":\"mdi:gas-station-off\",\"friendly_name\":\"Low fuel (test)\"".into());
-    }
-    for (n, name, icon, what) in [(signals::rear_defroster(), "rear_defroster", "car-defrost-rear", "Rear window defroster"), (signals::mirror_defroster(), "mirror_defroster", "car-side", "Mirror defroster")] {
-        if let Some(n) = n { add("binary_sensor", name, on(n), format!("\"icon\":\"mdi:{icon}\",\"friendly_name\":\"{what} (test)\"")) }
-    }
     // all of them as they come, for finding out; the state only tells that something is different
-    for (all, name, icon, what) in [(signals::json(), "car_messages", "message-text", "Car messages"), (more::json(0), "more_settings", "tune-variant", "More settings"), (more::json(1), "equipment", "car-info", "Equipment")] {
+    for (all, name, icon, what) in [(more::json(0), "more_settings", "tune-variant", "More settings"), (more::json(1), "equipment", "car-info", "Equipment")] {
         if all.is_empty() { continue }
         let sum = unit::checksum([all.as_bytes(), &[]]);
         add("sensor", name, format!("\"{sum:08x}\""), all + &format!(",\"icon\":\"mdi:{icon}\",\"friendly_name\":\"{what} (for finding out)\""));
@@ -246,7 +228,7 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
     if let Some(v) = &t.settings {
         // their number times 0.025 is what the car's own display showed, 2.6 to 2.7 bar. 255 is none. The entities keep their numbers, so that what Home Assistant has of them is not lost
         for (i, bar) in settings::tyres(v).into_iter().enumerate() {
-            if let Some(bar) = bar { add("sensor", &format!("tyre_{}", i + 1), format!("{bar:.2}"), format!("{}\"unit_of_measurement\":\"bar\",\"device_class\":\"pressure\",\"icon\":\"mdi:car-tire-alert\",\"friendly_name\":\"Tyre, {}\"", signals::tyre_state(i).map_or(String::new(), |n| format!("\"signal_state\":{n},")), settings::WHEELS[i])) }
+            if let Some(bar) = bar { add("sensor", &format!("tyre_{}", i + 1), format!("{bar:.2}"), format!("\"unit_of_measurement\":\"bar\",\"device_class\":\"pressure\",\"icon\":\"mdi:car-tire-alert\",\"friendly_name\":\"Tyre, {}\"", settings::WHEELS[i])) }
         }
         if let Some(set) = settings::driver_set(v) {
             // LO and HI are no numbers, so they have no unit
@@ -271,11 +253,19 @@ pub fn items(cfg: &Config, t: &Telemetry, trip: &Report, health: &Health) -> Vec
         a.push_str(",\"icon\":\"mdi:magnify\",\"friendly_name\":\"Car values (for finding out)\"");
         add("sensor", "car_values", format!("\"{sum:08x}\""), a);
     }
+    // src/list.rs. One that has the name of another does not take its place
+    for v in list::values() {
+        let entity = format!("sensor.{}_{}", cfg.prefix, v.name);
+        if all.iter().any(|i| i.entity == entity) { continue }
+        let unit = if v.unit.is_empty() { String::new() } else { format!("\"unit_of_measurement\":\"{}\",", v.unit) };
+        all.push(Item { entity, json: format!("{{\"state\":{},\"attributes\":{{{unit}\"icon\":\"mdi:playlist-star\",\"friendly_name\":\"{} (list)\"}}}}", v.text, v.title) });
+    }
     all
 }
 
 /// Publish one snapshot, only what the car told, and then what may come late: places from before, and the log. Returns the first error, so the caller can show the link state.
-pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], late: &[Item]) -> Result<(), http::Error> {
+/// With `list` it asks for the list of src/list.rs too, and returns it. That may go wrong without a word: what is sent has arrived.
+pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], late: &[Item], list: bool) -> Result<Option<Vec<u8>>, http::Error> {
     let (host, tls) = cfg.server();
     let c = &mut http::Client::new(host, cfg.port, tls, 8000);
     if let Some((lat, lon)) = t.position {
@@ -303,7 +293,8 @@ pub fn publish(cfg: &Config, t: &Telemetry, items: &[Item], late: &[Item]) -> Re
         // one that Home Assistant does not like is passed over: these must not hold up the rest for ever
         match post(c, cfg, &i.entity, &i.json) { Ok(()) | Err(http::Error::Status(_)) => {} Err(e) => return Err(e) }
     }
-    Ok(())
+    if !list { return Ok(None) }
+    Ok(Some(c.ask_json("/api/template", &cfg.token, list::TEMPLATE).ok().filter(|r| r.0 == 200).map(|r| r.1).unwrap_or_default()))
 }
 
 /// `state` and `attributes` are JSON.

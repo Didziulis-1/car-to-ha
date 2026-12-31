@@ -1,44 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! "Rear window heating (test)": a button that shows whether the app can switch anything in the car at all. It switches the heating of
-//! the rear window on and, after `ON_MS`, off again, with the command that VehicleFunction.exe of a 3.0 sends when the car's own button
-//! for it is pressed: A80A with 1 or 0. The car answers with the message A886. host/victoria.cpp can send nothing else of the climate.
+//! "Rear window heating (test)": a button that shows whether the app can switch anything in the car at all, and the only thing in the app
+//! that sends anything towards the car. It switches the heating of the rear window on and, after `ON_MS`, off again, with the command
+//! that VehicleFunction.exe of a 3.0 sends when the car's own button for it is pressed: A80A with 1 or 0. host/victoria.cpp can send
+//! nothing else.
 //!
-//! As the voltage test: by two taps, once, in a car that stands, after messages have come, and not again if the app ended during it.
-//! If that happens the heating may still be on: nothing here can switch it off then, so the button says what to do.
+//! It is blind: the car answers to its own program only, so the driver has to look at the lamp of the heating. Never by itself, and not
+//! from Home Assistant: only by two taps, while the car stands, and not again in this version if the app ended during it. If that
+//! happens the heating may still be on: nothing here can switch it off then, so the button says what to do.
 
-use alloc::{format, string::{String, ToString}, vec::Vec};
+use alloc::{format, string::String};
 use core::cell::RefCell;
 
-use crate::{signals, telemetry::now, unit, voltage::{self, ASKED_MS, BOUNCE_MS}};
+use crate::{telemetry::{self, now, source, Source}, unit};
 
 extern "C" { fn ihu_x_rear_window(on: i32) -> i32; }
 
 const FILE: &str = "rear-window-test.txt";
 const ON_MS: u32 = 15_000;
-/// How long to look at the answers after it was switched off.
-const AFTER_MS: u32 = 5000;
-/// The answer that it is on, and the one after which VehicleFunction.exe does not switch it on either.
-const ON: u8 = 1;
-const REFUSED: u8 = 3;
+const ASKED_MS: u32 = 5000;
+const BOUNCE_MS: u32 = 500; // as in src/buttons.rs
+/// If the unit did not take the command to switch it off, it gets it again, so often and so far apart.
+const AGAIN_MS: u32 = 1000;
+const MOST_OFF: u8 = 5;
 
-/// `open`: it was switched on and not off yet. `seen`: the answers that differ from the one before.
-struct Run { since: u32, open: bool, before: Option<u8>, last: Option<u8>, seen: Vec<u8> }
+/// `on`: what the unit said to it, 0 if it took it. `offs`: how often off was sent.
+struct Run { since: u32, on: i32, offs: u8 }
 enum State { Idle, Asked(u32), Running(Run), Told(bool, String) }
 struct Shared(RefCell<State>);
 unsafe impl Sync for Shared {} // the GUI thread only
 static IT: Shared = Shared(RefCell::new(State::Idle));
 
-pub fn runs() -> bool { matches!(*IT.0.borrow(), State::Running(_)) }
+/// What stands in the file while the test is under way.
+fn running() -> String { format!("{} running", env!("CARGO_PKG_VERSION")) }
+fn stands() -> Option<bool> { telemetry::speed_now().map(|v| v < 1.0) }
 
 fn may() -> Result<(), &'static str> {
-    if voltage::ended_during(FILE) { return Err("The app ended during this test, so it is left out. If the rear window heating is still on, switch it off with the car's own button") }
-    voltage::may()?;
-    if voltage::runs() { return Err("Not while the voltage is measured") }
-    match signals::rear_answer() {
-        Some(ON) => Err("The rear window heating is on already: switch it off first"),
-        Some(REFUSED) => Err("The car does not allow the rear window heating now"),
-        _ => Ok(()),
-    }
+    if source() != Source::Car { return Err("This needs the car") }
+    if unit::read(FILE).is_some_and(|b| b == running().as_bytes()) { return Err("The app ended during this test, so it is left out. If the rear window heating is still on, switch it off with the car's own button") }
+    match stands() { None => Err("Not known whether the car stands: it needs the position"), Some(false) => Err("Only while the car stands"), _ => Ok(()) }
 }
 
 pub fn tap(log: &dyn Fn(&str)) {
@@ -53,14 +52,13 @@ pub fn tap(log: &dyn Fn(&str)) {
         Err(why) => { log(&format!("[rear] no. {why}")); State::Told(false, why.into()) }
         Ok(()) if !sure => State::Asked(t),
         // before anything is sent, should it end the app
-        Ok(()) if !unit::write(FILE, voltage::running().as_bytes()) => State::Told(false, "Not begun: nothing can be saved".into()),
+        Ok(()) if !unit::write(FILE, running().as_bytes()) => State::Told(false, "Not begun: nothing can be saved".into()),
         Ok(()) => {
-            let before = signals::rear_answer();
-            log(&format!("[rear] sends on; the answer was {before:?}")); // the last line, should it end the app
-            let said = unsafe { ihu_x_rear_window(1) };
-            log(&format!("[rear] sent: {said}"));
-            // whatever was said, off is sent too, unless there was nothing to send with
-            State::Running(Run { since: now(), open: said != -1, before, last: before, seen: Vec::new() })
+            log("[rear] sends on"); // the last line, should it end the app
+            let on = unsafe { ihu_x_rear_window(1) };
+            log(&format!("[rear] sent: {on}"));
+            if on == -1 { unit::write(FILE, b"well"); State::Told(false, "This unit does not have what it needs. Nothing was sent".into()) }
+            else { State::Running(Run { since: now(), on, offs: 0 }) } // whatever was said, off is sent too
         }
     };
     *IT.0.borrow_mut() = next;
@@ -73,39 +71,27 @@ pub fn beat(log: &dyn Fn(&str)) {
     if matches!(it, State::Asked(at) if t.wrapping_sub(*at) >= ASKED_MS) { *it = State::Idle }
     let State::Running(r) = it else { return };
     let gone = t.wrapping_sub(r.since);
-    let answer = signals::rear_answer();
-    if let Some(n) = answer.filter(|_| answer != r.last) {
-        log(&format!("[rear] the car answers {n}, {gone} ms after {}", if r.open { "on" } else { "off" }));
-        r.last = answer;
-        if r.seen.len() < 20 { r.seen.push(n) }
-    }
-    if r.open {
-        if gone < ON_MS && voltage::stands() != Some(false) { return }
-        let said = unsafe { ihu_x_rear_window(0) };
-        log(&format!("[rear] sends off: {said}"));
-        (r.open, r.since) = (false, t);
-        return;
-    }
-    if gone < AFTER_MS { return }
+    if if r.offs == 0 { gone < ON_MS && stands() != Some(false) } else { gone < AGAIN_MS } { return }
+    let off = unsafe { ihu_x_rear_window(0) };
+    log(&format!("[rear] sends off: {off}"));
+    (r.offs, r.since) = (r.offs + 1, t);
+    if off != 0 && r.offs < MOST_OFF { return }
     unit::write(FILE, b"well");
-    let (worked, still) = (r.seen.contains(&ON), r.last == Some(ON));
-    if still { log(&format!("[rear] still on, sends off again: {}", unsafe { ihu_x_rear_window(0) })) }
-    let text = if still { "The car says that the heating is still on. Switch it off with the car's own button".to_string() }
-        else if worked { "It worked: the car switched the heating on and off again".into() }
-        else if r.seen.is_empty() { "The car did not answer. Look whether the heating's lamp is off".into() }
-        else { format!("The car answered {:?}, but not that it was on", r.seen) };
-    log(&format!("[rear] ended, {:?} before, then {:?}. {text}", r.before, r.seen));
-    *it = State::Told(worked && !still, text);
+    let text = if off != 0 { "The unit did not take the command to switch it off. If the heating is on, switch it off with the car's own button" }
+        else if r.on != 0 { "The unit did not take the command to switch it on" }
+        else { "Sent: on, and then off. If the lamp of the rear window heating came on and went out, it works. If it is still on, use the car's own button" };
+    log(&format!("[rear] ended. {text}"));
+    *it = State::Told(off == 0 && r.on == 0, text.into());
 }
 
-/// As `voltage::shown`.
+/// As one of `buttons::shown`, and what stands below it.
 pub fn shown() -> ((&'static str, &'static str, i32), String) {
     let it = &*IT.0.borrow();
     let (note, how) = match it {
-        State::Idle => ("On for 15 seconds, while parked", 0),
+        State::Idle => ("15 seconds, while parked: watch its lamp", 0),
         State::Asked(_) => ("Tap again to confirm", 1),
-        State::Running(r) => (if r.open { "Switched on…" } else { "Switched off…" }, 2),
-        State::Told(true, _) => ("Done", 3),
+        State::Running(r) => (if r.offs == 0 { "On was sent: watch the lamp" } else { "Off was sent…" }, 2),
+        State::Told(true, _) => ("Sent", 3),
         State::Told(false, _) => ("Look below", 4),
     };
     (("Rear window heating (test)", note, how), match it { State::Told(_, text) => text.clone(), _ => String::new() })

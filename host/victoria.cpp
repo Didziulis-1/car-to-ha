@@ -242,153 +242,198 @@ int ihu_x_system_ask(void *const *functions, int32_t n, uint32_t *out)
     return 1;
 }
 
-/* ---- NDeviceLib.dll: the messages of the car. ----
- * Reading the library itself (carved from the unit's own ROM, 2026-12-30) settled how this works:
- *  - Constructing NSubCpuEventCallback stores the object's address in the library's single NSubCpuEvent::callback
- *    pointer, so from then on the library calls our msg_on for each message. It is nothing but a pointer to its two
- *    functions, the destructor and the one that gets a message. The object is never destroyed.
- *  - But the channel to the second processor is opened only by NDeviceLibInitializer: the unit's own programs
- *    (QtArbiter.exe, DIMManager.exe, Communication.exe) construct one, call Initialize() on it, and keep it alive for
- *    the whole run. QtVictoriaIF.dll makes one as well but destroys it at once, so this app needs its own, long-lived
- *    one. Without it no message comes at all -- that was 0.9.12's fault in the car (it planted the callback but never
- *    opened the channel). So both are made here, the initializer kept in g_init_object, which is never destroyed. */
-static uint32_t g_msg_count;
-static int32_t  g_msg_oil = -1;
-static const void *g_msg_vtable[8];
-static uint32_t g_msg_object[64] __attribute__((aligned(8)));
-static uint32_t g_init_object[64] __attribute__((aligned(8)));
+/* ---- What two of the unit's own programs have in their memory. ----
+ * The car tells these numbers to one program each and no library hands them on: the car's messages reach only the programs that the
+ * unit has a list of. So that program's memory is looked at from outside, with the system's ReadProcessMemory. Nothing is written,
+ * sent or asked for: the program does not notice. The function that writes is not even here.
+ *
+ * All this holds for one very version of each program. So before anything else the places in its code that say so are compared, an
+ * address among them: another version, or one that lies elsewhere, does not have the same words there, and is left alone. */
+struct Process { uint32_t size, usage, id, heap, module, threads, parent; int32_t priority; uint32_t flags; wchar_t exe[260]; uint32_t base, key; };
+static_assert(sizeof(Process) == 564, "PROCESSENTRY32 of Windows CE");
+static void *(*g_programs)(uint32_t, uint32_t);
+static int   (*g_programs_end)(void *);
+static int   (*g_program_first)(void *, Process *);
+static int   (*g_program_next)(void *, Process *);
+static void *(*g_program_open)(uint32_t, int, uint32_t);
+static int   (*g_program_read)(void *, const void *, void *, uint32_t, uint32_t *);
 
-/* The last of each of the messages that src/signals.rs wants: how long it was, and its first eight bytes. */
-struct Signal { uint32_t seq, len; uint8_t bytes[8]; };  /* seq: as g_gnss_seq */
-enum { SIGNALS = 160 };
-static Signal g_signals[SIGNALS];
-static const uint16_t *g_wanted;                         /* in order, the lowest first */
-static int32_t g_wanted_n;
-
-/* The two answers of the voltage test, as g_msg_oil. */
-static int32_t g_volts[2] = { -1, -1 };
-
-/* A byte, and above it a number that is another one each time. */
-static void put(int32_t *where, uint8_t byte)
+int ihu_x_vehicle_ready(void)
 {
-    int32_t before = __atomic_load_n(where, __ATOMIC_SEQ_CST);
-    int32_t n = before < 0 ? 0 : ((before >> 8) + 1) & 0x3FFFFF;
-    __atomic_store_n(where, n << 8 | byte, __ATOMIC_SEQ_CST);
-}
-
-static void msg_on(void *self, const uint32_t *event)
-{
-    (void)self;
-    if (!event) return;
-    __atomic_add_fetch(&g_msg_count, 1, __ATOMIC_SEQ_CST);
-    uint32_t number = event[5], len = event[6];           /* at 0x14 and 0x18, and at 0x1C where the bytes are */
-    if (len < 1 || len > 64 || event[7] < 0x10000) return;
-    const uint8_t *bytes = (const uint8_t *)event[7];
-    if (number == 0xAF8B) return put(&g_msg_oil, bytes[0]);
-    if (number == 0xD384) {
-        if (len >= 2 && (bytes[0] == 0x10 || bytes[0] == 0x09)) put(&g_volts[bytes[0] == 0x09], bytes[1]);
-        return;
-    }
-    int from = 0, to = __atomic_load_n(&g_wanted_n, __ATOMIC_SEQ_CST);
-    while (from < to) {
-        int mid = (from + to) / 2;
-        if (g_wanted[mid] < number) from = mid + 1; else to = mid;
-    }
-    if (from >= g_wanted_n || g_wanted[from] != number) return;
-    Signal *g = &g_signals[from];
-    uint32_t s = g->seq;
-    __atomic_store_n(&g->seq, s + 1, __ATOMIC_SEQ_CST);
-    g->len = len;
-    memset(g->bytes, 0, 8);
-    memcpy(g->bytes, bytes, len < 8 ? len : 8);
-    __atomic_store_n(&g->seq, s + 2, __ATOMIC_SEQ_CST);
-}
-
-void ihu_x_messages_want(const uint16_t *numbers, int32_t n)
-{
-    g_wanted = numbers;
-    __atomic_store_n(&g_wanted_n, n < SIGNALS ? n : SIGNALS, __ATOMIC_SEQ_CST);
-}
-
-int32_t ihu_x_messages_signal(int32_t which, uint8_t *bytes)
-{
-    if (which < 0 || which >= SIGNALS) return 0;
-    Signal *g = &g_signals[which];
-    for (int i = 0; i < 5; i++) {
-        uint32_t seq = __atomic_load_n(&g->seq, __ATOMIC_SEQ_CST);
-        if (!seq) return 0;
-        if (!(seq & 1)) {
-            int32_t len = (int32_t)g->len;
-            memcpy(bytes, g->bytes, 8);
-            __atomic_thread_fence(__ATOMIC_SEQ_CST);
-            if (__atomic_load_n(&g->seq, __ATOMIC_SEQ_CST) == seq) return len;
-        }
-        Sleep(0);
-    }
-    return 0;                                            /* the next look will get it */
-}
-
-int ihu_x_messages_listen(void)
-{
-    static bool listens;
-    if (listens) return 1;
-    if (!g_ready) return 0;
+    if (g_program_read) return 1;
     wchar_t w[32];
-    void *dll = LoadLibraryW(widen("NDeviceLib.dll", w, 32));
-    if (!dll) { ihu_log(L"[oil] NDeviceLib.dll: error %u", GetLastError()); return 0; }
-    void (*make)(void *)      = (void (*)(void *))proc(dll, "??0NSubCpuEventCallback@@QAA@XZ");
-    void (*init_make)(void *) = (void (*)(void *))proc(dll, "??0NDeviceLibInitializer@@QAA@XZ");
-    void (*init_go)(void *)   = (void (*)(void *))proc(dll, "?Initialize@NDeviceLibInitializer@@QAAXXZ");
-    if (!make || !init_make || !init_go) return 0;
-    /* First plant our callback, so the library has somewhere to call the moment the channel opens. */
-    for (int i = 0; i < 8; i++) g_msg_vtable[i] = (const void *)gnss_other;
-    g_msg_vtable[0] = (const void *)gnss_dtor;
-    g_msg_vtable[1] = (const void *)msg_on;
-    make(g_msg_object);
-    g_msg_object[0] = (uint32_t)(uintptr_t)g_msg_vtable;
-    /* Then open the channel to the second processor and keep it open (g_init_object is static, never destroyed). */
-    init_make(g_init_object);
-    init_go(g_init_object);
-    listens = true;
+    void *list = LoadLibraryW(widen("toolhelp.dll", w, 32)), *core = LoadLibraryW(widen("coredll.dll", w, 32));
+    if (!list || !core) return 0;
+    *(void **)&g_programs      = proc(list, "CreateToolhelp32Snapshot");
+    *(void **)&g_programs_end  = proc(list, "CloseToolhelp32Snapshot");
+    *(void **)&g_program_first = proc(list, "Process32First");
+    *(void **)&g_program_next  = proc(list, "Process32Next");
+    *(void **)&g_program_open  = proc(core, "OpenProcess");
+    void *read = proc(core, "ReadProcessMemory");
+    if (!g_programs || !g_programs_end || !g_program_first || !g_program_next || !g_program_open || !read) return 0;
+    *(void **)&g_program_read = read;                    /* the last: the others are there if this one is */
     return 1;
 }
 
-int32_t ihu_x_messages_oil(uint32_t *count)
+/* The number of the program with that name, given in small letters; 0: it does not run. */
+static uint32_t program(const char *name)
 {
-    *count = __atomic_load_n(&g_msg_count, __ATOMIC_SEQ_CST);
-    return __atomic_load_n(&g_msg_oil, __ATOMIC_SEQ_CST);
+    Process p;                                           /* not static: two threads may be here */
+    memset(&p, 0, sizeof p);
+    void *all = g_programs(0x2 | 0x40000000, 0);         /* the programs, without their heaps */
+    if (!all || all == (void *)(uintptr_t)0xFFFFFFFFu) return 0;
+    uint32_t id = 0;
+    p.size = sizeof p;
+    for (int ok = g_program_first(all, &p); ok && !id; ok = g_program_next(all, &p)) {
+        int i = 0;
+        while (name[i] && (p.exe[i] >= 'A' && p.exe[i] <= 'Z' ? p.exe[i] + 32 : p.exe[i]) == name[i]) i++;
+        if (!name[i] && !p.exe[i]) id = p.id;
+    }
+    g_programs_end(all);
+    return id;
 }
 
-/* ---- The two tests that send, src/voltage.rs and src/rear.rs: all that this app sends to the car's side of the unit. ----
- * There is no function here that sends whatever it is given: only the four of the voltage and the two of the rear window can go out. 0 is what the library says if it went.
+static bool look(void *in, uint32_t at, uint32_t *word)
+{
+    uint32_t n = 0;
+    return g_program_read(in, (const void *)(uintptr_t)at, word, 4, &n) && n == 4;
+}
+
+/* Opens the program if it runs and has these words, for looking only: VEHICLE_READ, and then `in` is to be closed. */
+static int32_t open_known(const char *name, const uint32_t (*known)[2], int n, void **in, uint32_t *error)
+{
+    *error = 0;
+    if (!g_program_read) return VEHICLE_FAILED;
+    uint32_t id = program(name);
+    if (!id) return VEHICLE_NOT_THERE;
+    void *p = g_program_open(0, 0, id);                  /* Windows CE wants no rights named; if this one does, only to look */
+    if (!p) p = g_program_open(0x0410, 0, id);
+    if (!p) { *error = GetLastError(); return VEHICLE_REFUSED; }
+    int32_t said = VEHICLE_READ;
+    for (int i = 0; i < n && said == VEHICLE_READ; i++) {
+        uint32_t word = 0;
+        if (!look(p, known[i][0], &word)) { *error = GetLastError(); said = VEHICLE_FAILED; }
+        else if (word != known[i][1]) { *error = known[i][0]; said = VEHICLE_ANOTHER; }
+    }
+    if (said == VEHICLE_READ) *in = p; else CloseHandle(p);
+    return said;
+}
+static bool may_be(uint32_t pointer) { return pointer >= 0x10000 && pointer < 0x7FFF0000 && pointer % 4 == 0; }
+
+/* VehicleFunction.exe of a 3.0, 1,034,240 bytes: a pointer at 0xDBFDC, 0 until it is made, leads to a table of whole numbers. Number
+ * 0x70 is the oil level in per cent, -1 before one came, and 0x6A the warning that there is little fuel, 0 or 1. */
+int32_t ihu_x_vehicle_read(int32_t *oil, int32_t *low_fuel, uint32_t *error)
+{
+    static const uint32_t KNOWN[][2] = {
+        { 0x12730, 0xE59F4050 }, { 0x12734, 0xE5940000 }, { 0x12788, 0x000DBFDC },   /* the table is where 0xDBFDC points */
+        { 0x13E0C, 0xE5953000 }, { 0x13E10, 0xE7803106 },                           /* a number is put at four times its place */
+        { 0x796B4, 0xE1A030C3 }, { 0x796F4, 0xE3A01070 }, { 0x796F8, 0xEBFE69C0 },   /* the oil level: halved, place 0x70 */
+        { 0x79320, 0xE3A0106A }, { 0x79324, 0xEBFE6AB5 },                           /* the warning: place 0x6A */
+    };
+    void *in = 0;
+    int32_t said = open_known("vehiclefunction.exe", KNOWN, sizeof KNOWN / sizeof *KNOWN, &in, error);
+    if (said != VEHICLE_READ) return said;
+    uint32_t table = 0, first = 0, second = 0;
+    if (!look(in, 0xDBFDC, &table)) { *error = GetLastError(); said = VEHICLE_FAILED; }
+    else if (!table) said = VEHICLE_NOT_YET;
+    else if (!may_be(table)) { *error = 0xDBFDC; said = VEHICLE_ASTRAY; }
+    else if (!look(in, table + 4 * 0x70, &first) || !look(in, table + 4 * 0x6A, &second)) { *error = GetLastError(); said = VEHICLE_FAILED; }
+    CloseHandle(in);
+    *oil = (int32_t)first;
+    *low_fuel = (int32_t)second;
+    return said;
+}
+
+/* Telematics.exe of a 3.0, 1,845,248 bytes: the messages DB87 and DB88 bring the days and the distance until the service, two bytes
+ * each, the high one first, with a sign. It keeps them in its BookingList, 0 at first. The way there goes over four objects, each of
+ * which begins with the address of its class's functions. Two of the steps were not seen to be made, only used. So each object is
+ * compared with the class that it has to be before the next step is taken, and nothing is taken if one is something else. */
+int32_t ihu_x_service_read(int32_t *days, int32_t *distance, uint32_t *error)
+{
+    static const uint32_t KNOWN[][2] = {
+        { 0xC5BC4, 0xE59F3004 }, { 0xC5BC8, 0xE5930000 }, { 0xC5BD0, 0x001A540C },   /* the service is where 0x1A540C points */
+        { 0xB7F64, 0xE5900014 }, { 0x1380C, 0xE590302C }, { 0x33334, 0xE59032CC },   /* the three steps from there */
+        { 0x309A8, 0xE30D3B87 }, { 0x309B4, 0xE30D3B88 },                           /* the two messages */
+        { 0x26870, 0xE5801030 }, { 0x26878, 0xE5801034 },                           /* where it puts the two numbers */
+    };
+    static const uint32_t STEPS[][2] = {                     /* from the object before, and the class of the one there */
+        { 0x1A540C, 0x160014 }, { 0x14, 0x120824 }, { 0x2C, 0x131544 }, { 0x2CC, 0x12C7CC },
+    };
+    void *in = 0;
+    int32_t said = open_known("telematics.exe", KNOWN, sizeof KNOWN / sizeof *KNOWN, &in, error);
+    if (said != VEHICLE_READ) return said;
+    uint32_t object = 0, first = 0, second = 0;
+    for (const auto &step : STEPS) {
+        uint32_t next = 0, is = 0;
+        if (!look(in, object + step[0], &next)) { *error = GetLastError(); said = VEHICLE_FAILED; break; }
+        if (!next) { said = VEHICLE_NOT_YET; break; }
+        if (!may_be(next)) { *error = step[1]; said = VEHICLE_ASTRAY; break; }
+        if (!look(in, next, &is)) { *error = GetLastError(); said = VEHICLE_FAILED; break; }
+        if (is != step[1]) { *error = step[1]; said = VEHICLE_ASTRAY; break; }
+        object = next;
+    }
+    if (said == VEHICLE_READ && (!look(in, object + 0x30, &first) || !look(in, object + 0x34, &second))) { *error = GetLastError(); said = VEHICLE_FAILED; }
+    CloseHandle(in);
+    /* a number with a sign, of two bytes: anything else is none of the car's */
+    if (said == VEHICLE_READ && ((int32_t)first != (int16_t)first || (int32_t)second != (int16_t)second)) { *error = 0x12C7CC; said = VEHICLE_ASTRAY; }
+    *days = (int32_t)first;
+    *distance = (int32_t)second;
+    return said;
+}
+
+/* One word, for a line of the list. Each step: from the object before, or from 0, to where a pointer is, and the first word of what it
+ * points to, 0 if that is not known. */
+int32_t ihu_x_list_read(const char *name, const uint32_t (*known)[2], int32_t n_known, const uint32_t (*steps)[2], int32_t n_steps, uint32_t place, uint32_t *word, uint32_t *error)
+{
+    void *in = 0;
+    int32_t said = open_known(name, known, n_known, &in, error);
+    if (said != VEHICLE_READ) return said;
+    uint32_t object = 0;
+    for (int i = 0; i < n_steps && said == VEHICLE_READ; i++) {
+        uint32_t next = 0, is = 0;
+        if (!look(in, object + steps[i][0], &next)) { *error = GetLastError(); said = VEHICLE_FAILED; }
+        else if (!next) said = VEHICLE_NOT_YET;
+        else if (!may_be(next)) { *error = steps[i][1]; said = VEHICLE_ASTRAY; }
+        else if (steps[i][1] && !look(in, next, &is)) { *error = GetLastError(); said = VEHICLE_FAILED; }
+        else if (is != steps[i][1]) { *error = steps[i][1]; said = VEHICLE_ASTRAY; }
+        object = next;
+    }
+    if (said == VEHICLE_READ && !look(in, object + place, word)) { *error = GetLastError(); said = VEHICLE_FAILED; }
+    CloseHandle(in);
+    return said;
+}
+
+/* ---- The one test that sends, src/rear.rs: all that this app sends to the car's side of the unit. ----
+ * VehicleFunction.exe of a 3.0 sends A80A with 1 or 0 when the car's button for the heating of the rear window is pressed. There is
+ * no function here that sends whatever it is given: only these two can go out. 0 is what the library says if it went.
  *
- * The voltage: Diag.exe, the unit's own diagnosis, has the unit's second processor measure with the command D303: which measurement,
- * and 0 to begin or 1 to end. The answer is the message D384: which one, and tenths of a volt. The same command does other things
- * with other first bytes, so it is only 10 00, 10 01, 09 00 or 09 01. */
-static int32_t send_one_of_ours(uint32_t number, uint8_t first, uint8_t second, uint32_t n)
+ * The channel to the second processor is opened by an NDeviceLibInitializer, which the unit's own programs make, Initialize() and
+ * keep for as long as they run. So is this one, but only at the first test. The car's answer goes to VehicleFunction.exe alone. */
+int32_t ihu_x_rear_window(int32_t on)
 {
     typedef int (*fn_send)(void *, uint32_t, void *, uint32_t);
+    static uint32_t opener[64] __attribute__((aligned(8)));   /* never destroyed */
     static uint32_t object[16] __attribute__((aligned(8)));   /* it has 8 bytes */
     static fn_send real;
+    if (!g_ready) return -1;
     if (!real) {
         wchar_t w[32];
         void *dll = LoadLibraryW(widen("NDeviceLib.dll", w, 32));
         if (!dll) return -1;
+        void (*open_make)(void *) = (void (*)(void *))proc(dll, "??0NDeviceLibInitializer@@QAA@XZ");
+        void (*open)(void *) = (void (*)(void *))proc(dll, "?Initialize@NDeviceLibInitializer@@QAAXXZ");
         void (*make)(void *) = (void (*)(void *))proc(dll, "??0NSubCpuSystem@@QAA@XZ");
         fn_send f = (fn_send)proc(dll, "?SendCmd@NSubCpuSystem@@QAA?AW4NSUBCPU_SEND_RET@@KPAXK@Z");
-        if (!make || !f) return -1;
+        if (!open_make || !open || !make || !f) return -1;
+        open_make(opener);
+        open(opener);
         make(object);
         real = f;
     }
     static uint8_t data[4];
-    data[0] = first;
-    data[1] = second;
-    return real(object, number, data, n) & 0xffff;
+    data[0] = on ? 1 : 0;
+    return real(object, 0xA80A, data, 1) & 0xffff;
 }
-int32_t ihu_x_voltage_send(int32_t which, int32_t end) { return send_one_of_ours(0xD303, which ? 0x09 : 0x10, end ? 1 : 0, 2); }
-/* The heating of the rear window: VehicleFunction.exe of a 3.0 sends A80A with 1 or 0 when the car's button for it is pressed. */
-int32_t ihu_x_rear_window(int32_t on) { return send_one_of_ours(0xA80A, on ? 1 : 0, 0, 1); }
-int32_t ihu_x_voltage_answer(int32_t which) { return __atomic_load_n(&g_volts[which != 0], __ATOMIC_SEQ_CST); }
 
 /* ---- What else QtVictoriaIF.dll can be asked for. ----
  * Read out of the QtVictoriaIF.dll of a 3.0; which entry of a callback's functions gets what, out of IVIExtension.dll and

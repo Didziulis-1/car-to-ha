@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.name import _ASN1Type
 from cryptography.x509.oid import NameOID
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 
 pkg, out = Path(sys.argv[1]), Path(sys.argv[2])
 SIM = Path(__file__).resolve().parents[1] / 'sim/ihu-tile-sim.py'
@@ -46,20 +46,23 @@ RUN_BEFORE = b'the run before'
 VERSION = re.search(r'VersionName *= *(\S+)', (Path(__file__).resolve().parents[1] / 'app.conf').read_text())[1].encode()
 HA_LONG = record(b'192.168.1.50\n8123\n' + b'eyJhbGciOi.' * 16 + b'\nvolvo\n0')
 HA_TLS = record(b'https://ha.example.org\n443\nTESTTOKEN123\nvolvo\n0')
-TEST, SAVE, LOG = '540,631', '655,631', '80,631'         # with the part Home Assistant open
-EYE, TOKEN = '669,500', '300,500'
-HA_HEAD, CAR_HEAD = '380,155', '380,262'                # a tap there opens a part, or closes it
+BUTTONS_TAB, CAR_TAB, HA_TAB = '134,873', '384,873', '633,873'      # the bar, which changes the page
+TEST, SAVE, LOG = '540,665', '655,665', '80,665'         # on the page Settings
+EYE, TOKEN, DONE = '669,531', '300,531', '685,874'
 BUTTONS = record(b'button=Gate|cover.gate|cover.toggle|ask\nbutton=\xc5\xa0viesa|light.hall|light.toggle\nbutton=Heating|climate.house|climate.turn_on\nbutton=Evening|scene.evening|scene.turn_on\n')
-GATE, LIGHT, TILE_LIGHT = '200,150', '560,150', '380,725'
-OPEN_HA, OPEN_CAR = f'--tap 1,{HA_HEAD}', f'--tap 1,{CAR_HEAD}'
-# up to the button of the voltage test, which is below the list of car data, and the button. The page is then at its end
-REAR = '380,178'   # the button below it
-DOWN, VOLT = '--drag 5,300,850,300,400 --drag 6.5,300,850,300,283 --drag 7.5,300,850,300,283', '380,90'
+GATE, LIGHT, TILE_LIGHT = '200,246', '560,246', '380,725'
+OPEN_HA, OPEN_CAR = f'--tap 1,{HA_TAB}', f'--tap 1,{CAR_TAB}'
+REAR = '380,397'                                        # the test, on the page Buttons, while there are no buttons
 HA_LAN = record(b'192.168.1.50\n8123\nTESTTOKEN123\nvolvo\n1')
 OLD_TRIP = record(b'12345 1200 1798316203 1798316203')     # it ended five hours before the time that the stand-in gives
 HERE = '--car 51.4779,-0.0015'                          # a stand-in for the car's library (Greenwich)
 OUT = {'UH1/CarToHa.txt': b'server = ha.example.org\r\ntoken = NEWTOKEN.a-b_c\r\n'}
 DEMO = {'demo.txt': b''}
+_sim = (Path(__file__).resolve().parents[1] / 'sim/ihu-tile-sim.py').read_text()
+_lists = {}
+exec(re.search(r'^SERVICE = .*?^LISTS = .*?\}$', _sim, re.M | re.S)[0], _lists)
+LIST = record('\n'.join(_lists['LISTS']['good'] + ['end']).encode())
+LIST_TRIES = VERSION + b'\n' + b''.join(b'%08X 3\n' % zlib.crc32(ln.encode()) for ln in _lists['LISTS']['good'][1:3])
 OUT_ON = {'ha.a': record(b'https://ha.example.org\n443\nTESTTOKEN123\nvolvo\n1')}
 HA_NAME = record(b'homeassistant.local\n8123\nTESTTOKEN123\nvolvo\n1')
 address = lambda name, *ips: record(struct.pack('<5I', zlib.crc32(name), *ips, *[0] * (4 - len(ips))))
@@ -78,13 +81,17 @@ SCENES = {
     'tile': ('--state 0.3,3 --shot 1.5,a.png --tap 2,380,783 --shot 3.5,b.png --state 4,3 --state 4.6,2 --exit-after 5.2',
              ['asking for full screen', 'state 4', 'hidden', "tile text 'Car to HA'"], DEMO),
     'full': ('--state 0.3,4 --shot 1.5,a.png --exit-after 7', ['first frame', 'state 4', 'source: Demo'], DEMO),
-    'settings': (f'--state 0.3,4 {OPEN_HA} --shot 1.5,a.png --exit-after 7', ['settings loaded'], {'ha.a': HA_OFF, **DEMO}),
-    # each part is opened and closed again, also with the page moved and with the keyboard there: then it is as at the start
-    'parts': (f'--state 0.3,4 --shot 1.7,a.png --tap 2,{CAR_HEAD} --shot 3,b.png --drag 3.3,300,600,300,560 --drag 3.9,300,350,300,850 --tap 4.8,{CAR_HEAD} --shot 5.3,c.png '
-              f'--tap 5.6,{HA_HEAD} --tap 6.4,{TOKEN} --shot 7.6,d.png --tap 8,{HA_HEAD} --shot 9.2,e.png --exit-after 10', [], {'ha.a': HA_OFF, **DEMO}),
-    'eye': (f'--state 0.3,4 {OPEN_HA} --shot 1.5,a.png --tap 2,{EYE} --shot 3,b.png --tap 3.5,{EYE} --shot 4.5,c.png --exit-after 9', [], {'ha.a': HA_LONG, **DEMO}),
-    'eye-typing': (f'--state 0.3,4 {OPEN_HA} --tap 2,{TOKEN} --shot 3,a.png --tap 3.5,{EYE} --shot 5,b.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
-    'keyboard': (f'--state 0.3,4 {OPEN_HA} --shot 1.5,a.png --tap 2,{TOKEN} --shot 3,b.png --drag 3.5,300,560,300,300 --shot 5,c.png --exit-after 9.5', [], {'ha.a': HA_LONG, **DEMO}),
+    'settings': (f'--state 0.3,4 {OPEN_HA} --shot 3.4,a.png --exit-after 7', ['settings loaded'], {'ha.a': HA_OFF, **DEMO}),
+    # from page to page, also with one moved and after the keyboard: then the first is as at the start
+    'parts': (f'--state 0.3,4 --shot 3.7,a.png --tap 4,{CAR_TAB} --shot 5,b.png --drag 5.3,300,600,300,560 --tap 6.8,{BUTTONS_TAB} --shot 7.8,c.png '
+              f'--tap 8,{HA_TAB} --tap 8.8,{TOKEN} --shot 9.8,d.png --tap 10.1,{DONE} --tap 10.8,{BUTTONS_TAB} --shot 11.8,e.png --exit-after 12.5', [], {'ha.a': HA_OFF, **DEMO}),
+    # a finger that goes up by 60 pixels, evenly, and with the last touches in a burst: the page goes as far, not to its end
+    'scroll': (f'{HERE} --state 0.3,4 {OPEN_CAR} --shot 3,a.png --stroke 4,380,700,20,-15,20,-15,20,-15,20,-15 --shot 6.5,b.png --exit-after 7', [], {'ha.a': HA_OFF}),
+    'scroll-burst': (f'{HERE} --state 0.3,4 {OPEN_CAR} --shot 3,a.png --stroke 4,380,700,20,-15,60,-15,2,-15,2,-15 --shot 6.5,b.png --exit-after 7', [], {'ha.a': HA_OFF}),
+    'scroll-late': (f'{HERE} --state 0.3,4 {OPEN_CAR} --shot 3,a.png --stroke 4,380,700,60,-20,3,-40 --shot 6.5,b.png --exit-after 7', [], {'ha.a': HA_OFF}),
+    'eye': (f'--state 0.3,4 --tap 3,{HA_TAB} --shot 3.5,a.png --tap 4,{EYE} --shot 5,b.png --tap 5.5,{EYE} --shot 6.5,c.png --exit-after 11', [], {'ha.a': HA_LONG, **DEMO}),
+    'eye-typing': (f'--state 0.3,4 --tap 3,{HA_TAB} --tap 4,{TOKEN} --shot 5,a.png --tap 5.5,{EYE} --shot 7,b.png --exit-after 11.5', [], {'ha.a': HA_LONG, **DEMO}),
+    'keyboard': (f'--state 0.3,4 --tap 3,{HA_TAB} --shot 3.9,a.png --tap 4,{TOKEN} --shot 5,b.png --drag 5.5,300,585,300,325 --shot 7,c.png --exit-after 11.5', [], {'ha.a': HA_LONG, **DEMO}),
     # publishing is off in these, so that whatever is sent comes from the test
     'test': (f'--state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --shot 3.5,a.png --exit-after 8', ['sent GET /api/ HTTP', 'sent POST /api/template', 'test: It works'], {'ha.a': HA_OFF, **DEMO}, ['/api/states']),
     'test-token': (f'--http 401 --state 0.3,4 {OPEN_HA} --tap 1.5,{TEST} --exit-after 8', ['does not accept this token'], {'ha.a': HA_OFF, **DEMO}, ['/api/template']),
@@ -100,7 +107,7 @@ SCENES = {
     'idle': ('--state 0.3,3 --exit-after 14', [], DEMO),
     'runs': ('--state 0.3,3 --exit-after 42', [], {**DEMO, 'run.txt': b'1', **{f'run-{n}.log': b'run %d' % n for n in range(5)}}),
     # the car's library, on the processor of an IHU 3.0
-    'car': (f'{HERE} --state 0.3,4 {OPEN_CAR} --shot 1.5,a.png --exit-after 14',
+    'car': (f'{HERE} --state 0.3,4 {OPEN_CAR} --shot 3.4,a.png --exit-after 14',
             ['source: Car', 'signals: 40 bytes and 14', '[car] changed', 'kmh=0.0 deg=-1', GPS, '"latitude":51.477900,"longitude":-0.001500', 'volvo_speed', '"state":0,', '[ha] published',
              'sensor.volvo_range HTTP', '"state":710,', 'binary_sensor.volvo_driver_door HTTP', '"state":"off"', 'sensor.volvo_app HTTP', '"state":"on screen"', '"running_min":0', 'sensor.volvo_car_values HTTP', '"extra":"02020202020101010101e1000200"'],
             {'ha.a': HA_ON}, ['"home"', 'volvo_gear', 'volvo_heading', 'volvo_trip', 'volvo_last_parked']),
@@ -170,7 +177,7 @@ SCENES = {
     'log-offline': (f'{HERE} --tls good.pem --net-error 10060 --net-error-until 19 --state 0.3,4 --exit-after 34', ['[ha] published'], {**OUT_ON, 'run.txt': b'2', 'run-2.log': b'', 'log-sent.txt': b'2 0'}),
     'log-refused': (f'{HERE} --log-status 400 --state 0.3,4 --exit-after 14', ['[ha] published'], {'ha.a': HA_ON}, ['publish failed']),
     # the log switched off: by the settings, by the stick, on the screen; and on again, when what was noted before is not sent
-    'log-off': (f'{HERE} --state 0.3,4 {OPEN_HA} --shot 2,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS, 'sensor.volvo_app HTTP', 'sensor.volvo_car_values HTTP'], {'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
+    'log-off': (f'{HERE} --state 0.3,4 {OPEN_HA} --shot 3.4,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS, 'sensor.volvo_app HTTP', 'sensor.volvo_car_values HTTP'], {'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
     'log-off-stick': (f'{HERE} --state 0.3,4 --exit-after 14', ['set up from the USB stick', 'sensor.volvo_log HTTP', GPS], {'UH1/CarToHa.txt': b'server = 127.0.0.1\ntoken = NEWTOKEN.a-b_c\nlog = no\n'}),
     'log-off-tap': (f'{HERE} --state 0.3,4 {OPEN_HA} --tap 4,{LOG} --tap 5,{SAVE} --shot 6.5,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS], {'ha.a': HA_ON}),
     'log-on-again': (f'{HERE} --state 0.3,4 {OPEN_HA} --tap 4,{LOG} --tap 5,{SAVE} --shot 6.5,a.png --exit-after 34', ['sensor.volvo_log HTTP', GPS], {'ha.a': HA_NO_LOG, 'run.txt': b'2', 'run-2.log': LONG_LOG, 'log-sent.txt': b'2 0'}),
@@ -180,64 +187,86 @@ SCENES = {
     'tyres-none': (f'{HERE} --settings --fuel 0,0,0,252 --state 0.3,4 --exit-after 36', ['[set] goes well', '"tyre_3":255'], {'ha.a': HA_ON}, ['volvo_tyre', 'volvo_fuel']),
     'fuel-less': (f'{HERE} --settings --no-export GetTirePressure --no-export GetTempDriver --state 0.3,4 --exit-after 36', ['misses ?GetTirePressure@APS', '"temperature_unit":0,"icon"'], {'ha.a': HA_ON}),
     'fuel-not-early': (f'{HERE} --settings --state 0.3,4 --exit-after 19', ['[ha] published', '090d100000001a0c1b01102b15060000 sats=9'], {'ha.a': HA_ON}, ['[set] asks']),
-    # the oil level, a message of the car: after a stop, on the way, none, no library, and a listener that ends the app
-    'oil': (f'{HERE} --oil 8=150,14=150,20=148 --state 0.3,4 {OPEN_CAR} --shot 24,a.png --exit-after 34', ["[oil] the car's messages come", '[oil] goes well', '[oil] 150 is Some(75.0) per cent', 'sensor.volvo_oil_level HTTP', '"state":75.0,', '"after_a_stop":true', '"raw":148'], {'ha.a': HA_ON, 'trip.a': OLD_TRIP}),
-    'oil-on-the-way': (f'{HERE} --car-moves 50,90 --oil 12=151 --state 0.3,4 --exit-after 26', ['"state":75.5,', '"after_a_stop":false,"stood_min":null'], {'ha.a': HA_ON}),
-    'oil-no-reading': (f'{HERE} --oil 8=0,10=255 --state 0.3,4 --exit-after 20', ['[oil] 255 is None', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
-    'oil-no-library': (f'{HERE} --state 0.3,4 --exit-after 10', ['NDeviceLib.dll: error 126', '[oil] this unit does not have', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
-    # the library is there but cannot open the channel (no NDeviceLibInitializer::Initialize): nothing is received
-    'oil-no-initializer': (f'{HERE} --oil 8=150 --no-export 0NDeviceLibInitializer --state 0.3,4 --exit-after 14', ['[oil] this unit does not have', '[ha] published'], {'ha.a': HA_ON}, ["[oil] the car's messages come", 'volvo_oil_level']),
-    'oil-ends-it': (f'{HERE} --oil 8=150 --oil-crash --state 0.3,4 --exit-after 12', ['[oil] listens'], {'ha.a': HA_ON, 'oil-tries.txt': VERSION + b' 2'}, ['[oil] goes well']),
-    'oil-left-out': (f'{HERE} --oil 8=150 --oil-crash --state 0.3,4 --exit-after 12', ['[oil] left out', '[ha] published'], {'ha.a': HA_ON, 'oil-tries.txt': VERSION + b' 3'}, ['[oil] listens']),
+    # the oil level and the warning of little fuel, out of the memory of the unit's own program: once a minute
+    'oil': (f'{HERE} --vehicle 0=75/0,30=74/1 --state 0.3,4 {OPEN_CAR} --shot 24,a.png --exit-after 84', ["[oil] looks into the unit's program", '[oil] the unit has 75 and 0', 'sensor.volvo_oil_level HTTP', '"state":75,"attributes":{"after_a_stop":null,"stood_min":null,"came":null',
+             'binary_sensor.volvo_low_fuel HTTP', '[oil] the unit has 74 and 1', '"state":74,"attributes":{"after_a_stop":true,'], {'ha.a': HA_ON, 'trip.a': OLD_TRIP}),
+    'oil-on-the-way': (f'{HERE} --car-moves 50,90 --vehicle 0=-1/0,30=76/0 --state 0.3,4 --exit-after 84', ['[oil] the unit has -1 and 0', '"state":76,"attributes":{"after_a_stop":false,"stood_min":null,"came":"'], {'ha.a': HA_ON}),
+    # -1 is before the car told anything: then the warning's 0 says nothing either; 120 is what the program makes of "none"
+    'oil-no-reading': (f'{HERE} --vehicle 0=-1/0 --state 0.3,4 --exit-after 24', ['[oil] the unit has -1 and 0', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level', 'volvo_low_fuel']),
+    'oil-none': (f'{HERE} --vehicle 0=120/0 --state 0.3,4 --exit-after 24', ['[oil] the unit has 120 and 0', 'volvo_low_fuel HTTP'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    'oil-not-yet': (f'{HERE} --vehicle 0=none --state 0.3,4 --exit-after 24', ["[oil] the unit's program has nothing yet", '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    'oil-no-program': (f'{HERE} --state 0.3,4 --exit-after 24', ["[oil] the unit's program does not run", '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    'oil-refused': (f'{HERE} --vehicle 0=75/0 --vehicle-refused --state 0.3,4 --exit-after 24', ['[oil] the unit does not let the app look: error 5', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    'oil-another': (f'{HERE} --vehicle 0=75/0 --vehicle-other --state 0.3,4 --exit-after 24', ["[oil] another version of the unit's program: 12788 differs", '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    'oil-no-library': (f'{HERE} --without toolhelp.dll --state 0.3,4 --exit-after 24', ['[oil] this unit does not have', '[ha] published'], {'ha.a': HA_ON}, ['volvo_oil_level']),
+    'oil-ends-it': (f'{HERE} --vehicle 0=75/0 --vehicle-crash --state 0.3,4 --exit-after 24', ['[oil] looks into'], {'ha.a': HA_ON, 'vehicle-tries.txt': VERSION + b' 2'}, ['[oil] the unit has']),
+    'oil-left-out': (f'{HERE} --vehicle 0=75/0 --vehicle-crash --state 0.3,4 --exit-after 24', ['[oil] left out', '[ha] published'], {'ha.a': HA_ON, 'vehicle-tries.txt': VERSION + b' 3'}, ['[oil] looks into']),
+    # the days and the distance until the service, out of Telematics.exe: likewise, five seconds before the minute is over
+    'service': (f'{HERE} --vehicle 0=75/0 --service 0=143/9800 --state 0.3,4 {OPEN_CAR} --shot 66,a.png --exit-after 74', ["[service] looks into the unit's program", '[service] the unit has 143 and 9800', 'sensor.volvo_service_days HTTP', '"state":143,', 'sensor.volvo_service_distance HTTP', '"state":9800,', '[oil] the unit has 75 and 0'], {'ha.a': HA_ON}),
+    'service-zeros': (f'{HERE} --service 0=0/0 --state 0.3,4 --exit-after 72', ['[service] the unit has 0 and 0', '[ha] published'], {'ha.a': HA_ON}, ['volvo_service']),
+    # one of them is 0: that is told when it still is at the second look
+    'service-one-zero': (f'{HERE} --service 0=0/9800 --state 0.3,4 --exit-after 84', ['[service] the unit has 0 and 9800', '[ha] published'], {'ha.a': HA_ON}, ['volvo_service']),
+    'service-due': (f'{HERE} --service 0=0/9800 --state 0.3,4 --exit-after 134', ['[service] the unit has 0 and 9800', 'sensor.volvo_service_days HTTP', '"state":0,"attributes":{"unit_of_measurement":"d"'], {'ha.a': HA_ON}),
+    'service-overdue': (f'{HERE} --service 0=-12/-340 --state 0.3,4 --exit-after 72', ['[service] the unit has -12 and -340', '"state":-12,', '"state":-340,'], {'ha.a': HA_ON}),
+    'service-no-booking': (f'{HERE} --service 0=none --state 0.3,4 --exit-after 72', ["[service] the unit's program has nothing yet"], {'ha.a': HA_ON}, ['volvo_service']),
+    'service-astray': (f'{HERE} --service 0=143/9800 --service-astray --state 0.3,4 --exit-after 72', ['[service] a step does not lead to 131544'], {'ha.a': HA_ON}, ['volvo_service']),
+    'service-another': (f'{HERE} --service 0=143/9800 --service-other --state 0.3,4 --exit-after 72', ["[service] another version of the unit's program: C5BD0 differs"], {'ha.a': HA_ON}, ['volvo_service']),
+    'service-refused': (f'{HERE} --vehicle 0=75/0 --service 0=143/9800 --service-refused --state 0.3,4 --exit-after 72', ['[service] the unit does not let the app look: error 5', 'volvo_oil_level HTTP'], {'ha.a': HA_ON}, ['volvo_service']),
+    'service-no-program': (f'{HERE} --state 0.3,4 --exit-after 72', ["[service] the unit's program does not run"], {'ha.a': HA_ON}, ['volvo_service']),
+    'service-ends-it': (f'{HERE} --vehicle 0=75/0 --service 0=143/9800 --service-crash --state 0.3,4 --exit-after 72', ['[service] looks into', '[oil] the unit has 75 and 0'], {'ha.a': HA_ON, 'service-tries.txt': VERSION + b' 2'}, ['[service] the unit has']),
+    # the one is left out, the other stays
+    'service-left-out': (f'{HERE} --vehicle 0=75/0 --service 0=143/9800 --service-crash --state 0.3,4 --exit-after 72', ['[service] left out', 'volvo_oil_level HTTP'], {'ha.a': HA_ON, 'service-tries.txt': VERSION + b' 3'}, ['[service] looks into']),
+    # the list in Home Assistant of more numbers: a good one, over https in chunks, one that changes, none, broken lines, from before, one that ends the app
+    'list': (f'{HERE} --list 0,good --vehicle 0=75/1 --service 0=143/9801 --state 0.3,4 {OPEN_CAR} --shot 96,a.png --exit-after 100', ['[list] 3 lines', '[list] x_days: 143', 'sensor.volvo_x_days HTTP', '"state":143,"attributes":{"unit_of_measurement":"d"', '"friendly_name":"Days, listed (list)"',
+             '"state":4900.5,', 'sensor.volvo_x_oil HTTP', '"state":75,"attributes":{"unit_of_measurement":"%","icon":"mdi:playlist-star"'], {'ha.a': HA_ON}),
+    'list-https': (f'{HERE} --tls good.pem --list 0,good --vehicle 0=120/1 --service 0=143/9801 --state 0.3,4 --exit-after 92', ['[list] 3 lines', '[list] x_days: 143', '[list] x_oil: 120'], {'ha.a': record(b'https://ha.example.org\n443\nTESTTOKEN123\nvolvo\n1')}, ['volvo_x_oil']),
+    'list-changes': (f'{HERE} --list 0,good --list 100,other --vehicle 0=75/1 --service 0=143/9801 --state 0.3,4 --exit-after 262', ['[list] 3 lines', '[list] 2 lines', '[list] x_low: 1', 'sensor.volvo_x_low HTTP'], {'ha.a': HA_ON}),
+    'list-docs': (f'{HERE} --list 0,docs --service 0=143/9801 --state 0.3,4 --exit-after 90', ['[list] 1 lines', '[list] list_test: 143', 'sensor.volvo_list_test HTTP'], {'ha.a': HA_ON}),
+    'list-none': (f'{HERE} --vehicle 0=75/1 --state 0.3,4 --exit-after 90', ['car_to_ha_list', '[ha] published'], {'ha.a': HA_ON}, ['[list]']),
+    'list-newer': (f'{HERE} --list 0,newer --vehicle 0=75/1 --state 0.3,4 --exit-after 90', ['[list] not a list that this version knows'], {'ha.a': HA_ON}, ['volvo_x_']),
+    'list-broken': (f'{HERE} --list 0,broken --vehicle 0=75/1 --state 0.3,4 --exit-after 90', ['line 1 is left out: not seven parts', 'line 2 is left out: name', 'line 3 is left out: title', 'line 4 is left out: program', 'line 5 is left out: code', 'line 6 is left out: steps',
+                    'line 7 is left out: the number lies across', 'line 8 is left out: kind', 'line 11 is left out: its name is there already', '[list] 2 lines', 'sensor.volvo_x_ok HTTP'], {'ha.a': HA_ON}),
+    # Home Assistant is away: the list from before
+    'list-kept': (f'{HERE} --http 500 --vehicle 0=75/1 --service 0=143/9801 --state 0.3,4 --exit-after 84', ['[list] 3 lines', '[list] x_days: 143'], {'ha.a': HA_ON, 'list.a': LIST}),
+    'list-another': (f'{HERE} --list 0,good --vehicle 0=75/1 --service 0=143/9801 --service-other --state 0.3,4 --exit-after 90', ['[list] x_days: another version of the program: C5BD0 differs', '[list] x_oil: 75'], {'ha.a': HA_ON}, ['volvo_x_days']),
+    'list-ends-it': (f'{HERE} --service 0=143/9801 --vehicle 0=75/1 --service-crash --state 0.3,4 --exit-after 90', ['[list] x_days is looked at'], {'ha.a': HA_ON, 'list.a': LIST, 'service-tries.txt': VERSION + b' 3'}, ['[list] x_days: ']),
+    'list-left-out': (f'{HERE} --service 0=143/9801 --vehicle 0=75/1 --service-crash --list 0,good --state 0.3,4 --exit-after 90', ['[list] x_days is left out', '[list] x_half is left out', '[list] x_oil: 75'], {'ha.a': HA_ON, 'list.a': LIST, 'service-tries.txt': VERSION + b' 3', 'list-tries.txt': LIST_TRIES}),
     # what else the library for apps can be asked for: all four, no route, no answer, another library, one that ends the app
-    'unit': (f'{HERE} --unit 3,83123,41.5 --oil 48=150 --state 0.3,4 {OPEN_CAR} --shot 58,a.png --exit-after 66', ['[unit] power mode: [3]', '[unit] movement sensor: [-3, 12, 40]', '[unit] mileage: [90, 50, 83124]', '[unit] mileage: goes well',
-              'sim: the library gets the position too', 'sensor.volvo_power_mode HTTP', 'sensor.volvo_movement HTTP', 'sensor.volvo_nav_mileage HTTP', '"state":83124,', 'sensor.volvo_arrival HTTP', '"state":"2026-12-30 14:05","attributes":{"minutes_left":85,"distance_left":41.5,"distance_unit":1,"result":1',
-              '"power_mode":3,"movement":[-3, 12, 40]'], {'ha.a': HA_ON}),
+    'unit': (f'{HERE} --unit 3,83123,41.5 --state 0.3,4 {OPEN_CAR} --shot 58,a.png --exit-after 66', ['[unit] power mode: [3]', '[unit] movement sensor: [-3, 12, 40]', '[unit] mileage: [90, 50, 83124]', '[unit] mileage: goes well',
+              'sim: the library gets the position too', 'sensor.volvo_power_mode HTTP', 'sensor.volvo_movement HTTP', 'sensor.volvo_nav_mileage HTTP', '"state":83124,', 'sensor.volvo_arrival HTTP', '"state":"2026-12-30 14:05","attributes":{"minutes_left":85,"distance_left":41.5,"distance_unit":1,"result":1'], {'ha.a': HA_ON}),
     'unit-no-route': (f'{HERE} --unit 0,0,0 --state 0.3,4 --exit-after 58', ['"state":"none","attributes":{"minutes_left":0,"distance_left":0.0', '"state":0,"attributes":{"icon":"mdi:power"'], {'ha.a': HA_ON}),
     'unit-silent': (f'{HERE} --state 0.3,4 --exit-after 102', ['[unit] mileage: asks', '[unit] power mode: no answer yet', '[ha] published'], {'ha.a': HA_ON}, ['volvo_power_mode', 'volvo_movement', 'volvo_arrival', 'volvo_nav_mileage']),
     'unit-another': (f'{HERE} --unit 3,83123,41.5 --unit-other --state 0.3,4 --exit-after 58', ['another library: no mileage', '[unit] mileage: this unit does not have', 'volvo_arrival HTTP'], {'ha.a': HA_ON}, ['volvo_nav_mileage']),
     'unit-less': (f'{HERE} --unit 3,83123,41.5 --no-export RequestPowerModeStatus --state 0.3,4 --exit-after 58', ['[unit] power mode: this unit does not have', 'volvo_movement HTTP'], {'ha.a': HA_ON}, ['volvo_power_mode']),
     'unit-ends-it': (f'{HERE} --unit 3,83123,41.5 --unit-crash arrival --state 0.3,4 --exit-after 58', ['[unit] arrival: asks'], {'ha.a': HA_ON, 'unit-tries.txt': VERSION + b' 0010'}, ['[unit] mileage: asks']),
     'unit-left-out': (f'{HERE} --unit 3,83123,41.5 --unit-crash arrival --state 0.3,4 --exit-after 62', ['[unit] arrival: left out', 'volvo_nav_mileage HTTP'], {'ha.a': HA_ON, 'unit-tries.txt': VERSION + b' 0030'}, ['[unit] arrival: asks', 'volvo_arrival']),
-    # the other messages of the car, among them the VIN, which is nowhere to be seen; and the rest of the settings, with the equipment
-    'signals': (f'{HERE} --oil 8=150 --say 6,AD94,40E201 --say 6,AD95,7B --say 6,DB82,4E4F5653484F57 --say 7,AD93,0201 --say 7,5383,03 --say 7,B389,012C00 --say 7,A985,0E00 --say 7,AE9A,01 --say 7,AE86,680000 --say 7,B096,FF --say 7,A895,01 --say 7,A880,02 --say 7,AE92,03 --say 7,AE80,01 --say 7,AC81,0200 --say 7,A886,01 --say 20,5383,01 --state 0.3,4 {OPEN_CAR} --shot 24,a.png --exit-after 78',
-                ['[msg] AD94 total_distance: 40e201 (3 bytes)', 'sensor.volvo_odometer HTTP', '"state":123456,', 'sensor.volvo_supply_voltage HTTP', '"state":12.3,', 'sensor.volvo_door_lock HTTP', '"state":2,"attributes":{"cause":1,', 'sensor.volvo_car_speed HTTP', '"state":50,', 'binary_sensor.volvo_low_fuel HTTP', 'sensor.volvo_passenger_seat HTTP', 'sensor.volvo_windscreen_defroster HTTP', 'sensor.volvo_drive_mode HTTP', 'sensor.volvo_parking_brake HTTP', '"rear_seat_heat":"0200"', 'binary_sensor.volvo_rear_defroster HTTP', 'sensor.volvo_car_messages HTTP',
-                 '"total_distance":"40e201"', '[msg] 5383 gear_selector: 01'], {'ha.a': HA_ON}, ['4e4f56', '4E4F56', 'DB82', 'sent to the car', 'volvo_adblue']),
+    # the rest of the settings, with the equipment
     'more': (f'{HERE} --settings --choose 0,GetLanguage,7 --choose 0,GetSpeedAlertOneForRestrictedSettings,300 --choose 0,GetTowbarGuideline,0 --choose 0,GetChassisType,2 --state 0.3,4 --exit-after 85',
              ['[more] settings: the unit has 161 of 161', '[more] settings: goes well', '[more] equipment: the unit has 137 of 137', '[more] equipment: goes well', 'sensor.volvo_more_settings HTTP', '"language":7', '"speed_alert_one_for_restricted_settings":300',
               '"towbar_guideline":0', 'sensor.volvo_equipment HTTP', '"chassis_type":2', '"selective_catalytic_reduction":1'], {'ha.a': HA_ON}, ['GetProfileName', 'GetVINCurrent']),
     'more-ends-it': (f'{HERE} --settings --more-crash GetChassisType --state 0.3,4 --exit-after 85', ['[more] settings: goes well', '[more] equipment: asks'], {'ha.a': HA_ON, 'equipment-tries.txt': VERSION + b' 1'}, ['[more] equipment: goes well']),
     'more-left-out': (f'{HERE} --settings --more-crash GetChassisType --state 0.3,4 --exit-after 85', ['[more] equipment: left out', 'sensor.volvo_more_settings HTTP'], {'ha.a': HA_ON, 'equipment-tries.txt': VERSION + b' 2'}, ['[more] equipment: asks', 'volvo_equipment']),
-    # the voltage test: one tap sends nothing, two do, once; not while it drives, not before a message came; without an answer it is ended all the same
-    'voltage': (f'{HERE} --oil 8=150 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --shot 9,a.png --tap 10,{VOLT} --tap 11,{VOLT} --shot 20,b.png --exit-after 34',
-                ['sim: sent to the car D303 1000', 'sim: sent to the car D303 1001', 'sim: sent to the car D303 0900', 'sim: sent to the car D303 0901', '[volt] ended. First: 12.6 V. Second: 12.4 V', 'sensor.volvo_battery_voltage HTTP', '"state":12.6,', 'sensor.volvo_battery_voltage_2 HTTP'], {'ha.a': HA_ON}),
-    'voltage-one-tap': (f'{HERE} --oil 8=150 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --shot 11,a.png --exit-after 18', ["[oil] the car's messages come"], {'ha.a': HA_ON}, ['sent to the car', 'battery_voltage']),
-    'voltage-no-answer': (f'{HERE} --oil 8=150 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 34', ['sim: sent to the car D303 1001', 'sim: sent to the car D303 0901', '[volt] ended. First: no answer. Second: no answer'], {'ha.a': HA_ON}, ['battery_voltage']),
-    'voltage-drives': (f'{HERE} --car-moves 6,60 --oil 7=150 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 14,{VOLT} --tap 15,{VOLT} --exit-after 22', ['[volt] no. Only while the car stands'], {'ha.a': HA_ON}, ['sent to the car']),
-    'voltage-car-speed': (f'{HERE} --oil 8=150 --say 7,A985,0E00 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 18', ['[volt] no. Only while the car stands'], {'ha.a': HA_ON}, ['sent to the car']),
-    'voltage-no-messages': (f'{HERE} --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 18', ['[volt] no. Not yet: no messages'], {'ha.a': HA_ON}, ['sent to the car']),
-    'voltage-ends-it': (f'{HERE} --oil 8=150 --volts-crash --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 20', ['[volt] sends 10 00'], {'ha.a': HA_ON}, ['[volt] ended']),
-    # the heating of the rear window: on and, 15 seconds later, off again, whatever the car answers
-    'rear': (f'{HERE} --oil 8=150 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --shot 9,a.png --tap 10,{REAR} --tap 11,{REAR} --shot 13,b.png --shot 34,c.png --exit-after 36', ['[rear] sends on', 'sim: sent to the car A80A 01', '[rear] the car answers 1', 'sim: sent to the car A80A 00', '[rear] the car answers 0', 'It worked'], {'ha.a': HA_ON}, ['D303']),
-    'rear-one-tap': (f'{HERE} --oil 8=150 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --exit-after 18', ["[oil] the car's messages come"], {'ha.a': HA_ON}, ['sent to the car']),
-    'rear-no-answer': (f'{HERE} --oil 8=150 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --tap 11,{REAR} --exit-after 36', ['sim: sent to the car A80A 01', 'sim: sent to the car A80A 00', 'The car did not answer'], {'ha.a': HA_ON}, ['It worked']),
-    'rear-on-already': (f'{HERE} --oil 8=150 --say 7,A886,01 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --tap 11,{REAR} --exit-after 18', ['[rear] no. The rear window heating is on already'], {'ha.a': HA_ON}, ['sent to the car']),
-    'rear-drives': (f'{HERE} --car-moves 6,60 --oil 7=150 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 14,{REAR} --tap 15,{REAR} --exit-after 22', ['[rear] no. Only while the car stands'], {'ha.a': HA_ON}, ['sent to the car']),
-    'rear-ends-it': (f'{HERE} --oil 8=150 --rear-crash --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --tap 11,{REAR} --exit-after 20', ['[rear] sends on'], {'ha.a': HA_ON}, ['[rear] ended']),
-    'rear-left-out': (f'{HERE} --oil 8=150 --rear 1 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{REAR} --tap 11,{REAR} --exit-after 20', ['[rear] no. The app ended during this test'], {'ha.a': HA_ON, 'rear-window-test.txt': VERSION + b' running'}, ['sent to the car']),
-    'voltage-left-out': (f'{HERE} --oil 8=150 --volts 126,124 --state 0.3,4 {OPEN_CAR} {DOWN} --tap 10,{VOLT} --tap 11,{VOLT} --exit-after 20', ['[volt] no. The app ended during this test'], {'ha.a': HA_ON, 'voltage-test.txt': VERSION + b' running'}, ['sent to the car']),
+    # the heating of the rear window: one tap sends nothing, two do: on and, 15 seconds later, off again; not while it drives
+    'rear': (f'{HERE} --sender --state 0.3,4 --shot 9,a.png --tap 10,{REAR} --tap 11,{REAR} --shot 13,b.png --shot 34,c.png --exit-after 36', ['[rear] sends on', 'sim: sent to the car A80A 01', 'sim: sent to the car A80A 00', '[rear] ended. Sent: on, and then off'], {'ha.a': HA_ON}),
+    'rear-one-tap': (f'{HERE} --sender --state 0.3,4 --tap 10,{REAR} --shot 11,a.png --exit-after 18', ['[ha] published'], {'ha.a': HA_ON}, ['sent to the car', '[rear]']),
+    'rear-stuck': (f'{HERE} --sender --rear-stuck --state 0.3,4 --tap 10,{REAR} --tap 11,{REAR} --exit-after 40', ['sim: sent to the car A80A 01', '[rear] ended. The unit did not take the command to switch it off'], {'ha.a': HA_ON}),
+    'rear-no-library': (f'{HERE} --state 0.3,4 --tap 10,{REAR} --tap 11,{REAR} --exit-after 18', ['[rear] sent: -1'], {'ha.a': HA_ON}, ['sent to the car', '[rear] ended']),
+    'rear-drives': (f'{HERE} --car-moves 6,60 --sender --state 0.3,4 --tap 14,{REAR} --tap 15,{REAR} --exit-after 22', ['[rear] no. Only while the car stands'], {'ha.a': HA_ON}, ['sent to the car']),
+    'rear-drives-off': (f'{HERE} --car-moves 50,90 --car-starts 15 --sender --state 0.3,4 --tap 10,{REAR} --tap 11,{REAR} --exit-after 24', ['sim: sent to the car A80A 01', 'sim: sent to the car A80A 00'], {'ha.a': HA_ON}),
+    'rear-ends-it': (f'{HERE} --sender --rear-crash --state 0.3,4 --tap 10,{REAR} --tap 11,{REAR} --exit-after 20', ['[rear] sends on'], {'ha.a': HA_ON}, ['[rear] ended']),
+    'rear-left-out': (f'{HERE} --sender --state 0.3,4 --tap 10,{REAR} --tap 11,{REAR} --exit-after 20', ['[rear] no. The app ended during this test'], {'ha.a': HA_ON, 'rear-window-test.txt': VERSION + b' running'}, ['sent to the car']),
     'fuel-none': (f'{HERE} --state 0.3,4 --exit-after 24', ['AppSettingLib.dll: error 126', '[ha] published'], {'ha.a': HA_ON}, ['fuel_']),
     'fuel-ends-it': (f'{HERE} --settings --settings-crash --state 0.3,4 --exit-after 32', ['asks AppSettingLib'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 1'}, ['[set] goes well']),
     'fuel-left-out': (f'{HERE} --settings --settings-crash --state 0.3,4 --exit-after 32', ['[set] left out', '[ha] published'], {'ha.a': HA_ON, 'set-tries.txt': VERSION + b' 2'}, ['asks AppSettingLib']),
     # speed and heading from the position alone
     'drive': (f'{HERE} --car-moves 50,250 --state 0.3,4 {OPEN_CAR} --shot 8,a.png --exit-after 14', ['volvo_speed', '"state":250,', '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear']),
     'drive-slowly': (f'{HERE} --car-moves 6,0 --state 0.3,4 --exit-after 14', ['"state":6,', 'deg=0'], {'ha.a': HA_ON}),
-    'no-library': (f'--state 0.3,4 {OPEN_CAR} --shot 1.5,a.png --exit-after 4', ['QtVictoriaIF.dll: error 126', 'source: Nothing', 'sensor.volvo_log HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed', '_car_values', '48.8']),
+    'no-library': (f'--state 0.3,4 {OPEN_CAR} --shot 3.4,a.png --exit-after 4', ['QtVictoriaIF.dll: error 126', 'source: Nothing', 'sensor.volvo_log HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed', '_car_values', '48.8']),
     'other-size': (f'{HERE} --car-size 900 --state 0.3,4 --exit-after 4', ['signals: 900 bytes', 'source: Car', GPS, '[ha] published'], {'ha.a': HA_ON}, ['volvo_gear', ' car=']),
     'no-signals': (f'{HERE} --no-export GetInfo --state 0.3,4 --exit-after 4', ['misses ?GetInfo@', 'source: Car', GPS], {'ha.a': HA_ON}, ['volvo_gear']),
     'no-position': (f'{HERE} --no-export RequestGNSSData --state 0.3,4 --exit-after 4', ['source: Car', '[car] changed', 'sensor.volvo_log HTTP', 'sensor.volvo_app HTTP'], {'ha.a': HA_ON}, ['_gps', '_speed']),
     'car-ends-it': (f'{HERE} --car-crash --state 0.3,4 --exit-after 4', [], {'car-tries.txt': b'1'}, ['source:']),
-    'held-back': (f'{HERE} --car-crash --state 0.3,4 {OPEN_CAR} --shot 1.5,a.png --exit-after 4', ['source: HeldBack', 'first frame'], {'ha.a': HA_ON, 'car-tries.txt': b'2'}, ['_gps', '_speed', '_car_values']),
+    'held-back': (f'{HERE} --car-crash --state 0.3,4 {OPEN_CAR} --shot 3.4,a.png --exit-after 4', ['source: HeldBack', 'first frame'], {'ha.a': HA_ON, 'car-tries.txt': b'2'}, ['_gps', '_speed', '_car_values']),
     'firewall-1': (f'{HERE} --firewall 1 --state 0.3,4 --exit-after 6', ['publish failed: Net(Connect(10013))', 'way 1', '[ha] published'], {'ha.a': HA_LAN}, ['way 2']),
     'firewall-2': (f'{HERE} --firewall 2 --late --state 0.3,4 --exit-after 9', ['publish failed: Net(Connect(10013))', 'way 2', '[ha] published'], {'ha.a': HA_LAN}, ['way 3']),
     'firewall-3': (f'{HERE} --firewall 3 --state 0.3,4 --exit-after 12', ['way 3', '[ha] published'], {'ha.a': HA_LAN}),
@@ -317,10 +346,10 @@ def scene(name):
     no_car = [] if '--car ' in args else ['--without', 'qtvictoriaif.dll']
     p = subprocess.run([str(SIM), str(program / 'cartoha.exe'), '--id', '0x000000E7', '--sdk', str(SDK),
                         *no_car, '--root', str(d / 'root'), *args.split()],
-                       capture_output=True, text=True, timeout=120)
+                       capture_output=True, text=True, timeout=450)
     log = p.stdout + p.stderr
     (d / 'log.txt').write_text(log)
-    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'fuel-ends-it', 'oil-ends-it', 'unit-ends-it', 'choices-end-it', 'more-ends-it', 'voltage-ends-it', 'rear-ends-it') else 0))
+    bad = [ln for ln in log.splitlines() if re.search('PROBLEM|ERROR|NOT |panick', ln)] + [f'exit code {p.returncode}'] * (p.returncode != (5 if name in ('car-ends-it', 'fuel-ends-it', 'oil-ends-it', 'unit-ends-it', 'choices-end-it', 'more-ends-it', 'rear-ends-it', 'service-ends-it', 'list-ends-it') else 0))
     bad += [f'no {t!r} in the log' for t in want if t not in log] + [f'{t!r} is in the log' for t in never if t in log]
     if name in SETTINGS:
         kept = max((f.read_bytes() for f in data.glob('ha.?')), key=lambda b: struct.unpack('<I', b[4:8]), default=b'')[16:]
@@ -409,8 +438,12 @@ def scene(name):
             bad.append(f'the runs before: {({k: v[:9] for k, v in kept.items()})}')
     if name == 'more-ends-it' and (data / 'equipment-tries.txt').read_bytes() != VERSION + b' 2': bad.append('the try is not counted')
     if name == 'rear-ends-it' and (data / 'rear-window-test.txt').read_bytes() != VERSION + b' running': bad.append('it is not noted that the test ended the app')
-    if name == 'voltage-ends-it' and (data / 'voltage-test.txt').read_bytes() != VERSION + b' running': bad.append('it is not noted that the test ended the app')
-    if name == 'oil-ends-it' and (data / 'oil-tries.txt').read_bytes() != VERSION + b' 3':
+    if name == 'rear-stuck' and log.count('sent to the car A80A 00') != 5: bad.append('off is not sent five times')
+    if name == 'oil' and log.count('[oil] the unit has') < 2: bad.append('it looks only once')
+    if name == 'list-ends-it' and not re.fullmatch(VERSION + rb'\n[0-9A-F]{8} 1\n', (data / 'list-tries.txt').read_bytes()): bad.append('the try is not counted')
+    if name in ('list', 'list-changes') and (data / 'list-tries.txt').read_bytes() != VERSION + b'\n': bad.append('a try that went well is still counted')
+    if name == 'service-ends-it' and (data / 'service-tries.txt').read_bytes() != VERSION + b' 3': bad.append('the try is not counted')
+    if name == 'oil-ends-it' and (data / 'vehicle-tries.txt').read_bytes() != VERSION + b' 3':
         bad.append('the try is not counted')
     if name == 'unit-ends-it' and (data / 'unit-tries.txt').read_bytes()[-2:-1] != b'2':
         bad.append('the try is not counted')
@@ -445,38 +478,44 @@ def pictures():
     tile.paste(bare, (8, 320, 756, 896))
     if len(tile.getcolors(1 << 20)) != 1:
         bad.append('something is drawn outside the tile')
-    # the full screen: two parts, closed at the start. Open, the list of car data has a value in each of its first lines
+    # the full screen: the bar with three pages. Without settings it begins with those, else with the buttons
     light = lambda p, x0, x1, y0, y1: any(min(p.getpixel((x, y))) > 180 for x in range(x0, x1) for y in range(y0, y1))
+    accent = lambda p, x, y: p.getpixel((x, y))[2] > 230 and p.getpixel((x, y))[1] < 215
     a, b, c, d, e = (pic(f'parts/{n}.png') for n in 'abcde')
-    for name, p in (('full', pic('full/a.png')), ('parts', a)):
-        if not light(p, 40, 300, 125, 155) or not light(p, 40, 300, 235, 262) or light(p, 20, 730, 300, 900):
-            bad.append(f'{name}: not two closed parts')
-    if not all(light(b, 550, 710, 328 + 39 * n - 14, 328 + 39 * n + 14) for n in range(14)):
+    for name, p, here in (('full', pic('full/a.png'), 2), ('parts', a, 0), ('the car', b, 1)):
+        if [accent(p, x, 829) for x in (134, 384, 633)] != [n == here for n in range(3)] or not light(p, 27, 140, 78, 106):
+            bad.append(f'{name}: not the page {here}')
+        if not all(light(p, x - 40, x + 40, 880, 898) for x in (134, 384, 633)[here:here + 1]): bad.append(f'{name}: no bar')
+    if not light(a, 200, 550, 375, 395) or light(a, 200, 550, 470, 490): bad.append('the one test is not with the buttons')
+    if not all(light(b, 550, 710, round(183 + 39.2 * n) - 14, round(183 + 39.2 * n) + 14) for n in range(14)):
         bad.append('the car data is not listed')
-    if d.getpixel((18, 890)) == a.getpixel((18, 890)):
+    if d.getpixel((18, 650)) == d.getpixel((18, 100)):
         bad.append('no keyboard')
-    # the last lines of the page are the place of the keyboard, too
-    bad += [f'parts: {n} is not closed again' for n, p in (('the car data', c), ('Home Assistant', e)) if p.crop((10, 56, 758, 912)).tobytes() != a.crop((10, 56, 758, 912)).tobytes()]
+    bad += [f'parts: not as at the start after {n}' for n, p in (('the car data', c), ('the keyboard', e)) if p.crop((10, 56, 758, 912)).tobytes() != a.crop((10, 56, 758, 912)).tobytes()]
+    # the names in the list of car data, 60 pixels further up
+    for name in ('scroll', 'scroll-burst', 'scroll-late'):
+        p, q = (pic(f'{name}/{n}.png') for n in 'ab')
+        off = ImageStat.Stat(ImageChops.difference(p.crop((40, 230, 340, 800)), q.crop((40, 170, 340, 740)))).mean
+        if max(off) > 1: bad.append(f'{name}: the page did not go as far as the finger ({max(off):.1f})')
     # the buttons: four in two rows, and the first three on the tile; the one that waits for its second tap is lit
-    for n, (x, y) in {'gate': (200, 150), 'light': (560, 150), 'heating': (200, 245), 'evening': (560, 245)}.items():
+    for n, (x, y) in {'gate': (200, 246), 'light': (560, 246), 'heating': (200, 342), 'evening': (560, 342)}.items():
         if not light(pic('button/a.png'), x - 100, x + 100, y - 14, y + 14): bad.append(f'no button {n}')
     if not all(light(pic('button-tile/a.png'), x - 60, x + 60, 712, 738) for x in (150, 380, 610)): bad.append('no buttons on the tile')
-    lit = lambda p: p.getpixel((60, 150)) != pic('button/a.png').getpixel((60, 150))
+    lit = lambda p: p.getpixel((60, 246)) != pic('button/a.png').getpixel((60, 246))
     if not lit(pic('button-ask/a.png')) or lit(pic('button-ask/b.png')): bad.append('the button does not ask')
     # the whole form fits, down to the button that saves
-    accent = lambda p, x, y: p.getpixel((x, y))[2] > 230 and p.getpixel((x, y))[1] < 215
     row = lambda p, y: sum(min(p.getpixel((x, y))) > 180 for x in range(60, 620))
     a, b, c = (pic(f'eye/{n}.png') for n in 'abc')
-    if not accent(a, 620, 631):
+    if not accent(a, 620, 665):
         bad.append('the button that saves is not on the screen')
     # the eye shows the whole token, all four lines of it, the last a short one, without the keyboard, and hides it again.
     # Measured from the box's own borders: after typing, the page may stand further down
     for p, name in ((b, 'eye'), (pic('eye-typing/b.png'), 'eye-typing')):
-        box = [y for y in range(430, 640) if sum(min(p.getpixel((x, y))) > 120 for x in range(60, 620)) > 540]
+        box = [y for y in range(461, 671) if sum(min(p.getpixel((x, y))) > 120 for x in range(60, 620)) > 540]
         lines = [max(row(p, y) for y in range(box[0] + 16 + 22 * n, box[0] + 32 + 22 * n)) for n in range(4)] if box else [0] * 4
-        if not box or box[-1] - box[0] < 100 or min(lines[:3]) <= 20 or not 8 < lines[3] < 200 or p.getpixel((18, 890)) != p.getpixel((18, 660)):
+        if not box or box[-1] - box[0] < 100 or min(lines[:3]) <= 20 or not 8 < lines[3] < 200 or p.getpixel((18, 100)) != p.getpixel((18, 650)):
             bad.append(f'{name}: the token is not shown')
-    if a.crop((40, 450, 710, 620)).tobytes() != c.crop((40, 450, 710, 620)).tobytes():
+    if a.crop((40, 481, 710, 651)).tobytes() != c.crop((40, 481, 710, 651)).tobytes():
         bad.append('the token is not hidden again')
     # the field that is typed in stands above the keyboard, and a finger moves the page
     a, b, c = (pic(f'keyboard/{n}.png') for n in 'abc')
@@ -485,11 +524,11 @@ def pictures():
         bad.append('the keyboard covers the field')
     if b.getpixel((400, 64)) != a.getpixel((400, 64)) or c.getpixel((400, 64)) == a.getpixel((400, 64)):
         bad.append('the page does not scroll')
-    # no text may widen the page: the cards end inside it, with a margin before the scroll bar, and there is no bar below
+    # no text may widen the page: the cards end inside it, with a margin before the scroll bar, and there is no scroll bar below
     for name in ('car', 'held-back', 'no-library', 'refused', 'settings', 'stick', 'stick-no-token', 'https', 'drive', 'trip', 'trip-kept', 'tyres', 'ignition', 'set-temperature', 'log-off', 'log-on-again'):
         p = pic(f'{name}/a.png')
-        page, card = p.getpixel((20, 660)), p.getpixel((500, 118))
-        if page == card or p.getpixel((730, 660)) != page or any(p.getpixel((500, y)) != page for y in range(896, 911)):
+        page, card = p.getpixel((20, 660)), p.getpixel((500, 153))
+        if page == card or p.getpixel((730, 660)) != page or any(p.getpixel((500, y)) != page for y in range(814, 826)):
             bad.append(f'{name}: the page is wider than the screen')
     return bad
 

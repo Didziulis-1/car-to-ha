@@ -519,6 +519,24 @@ views:
               {% for k in ['fuel_average', 'fuel_now', 'tyre_0', 'tyre_1', 'tyre_2', 'tyre_3', 'temperature_driver'] -%}
               | {{ k }} | {{ state_attr(c, k) }} |
               {% endfor %}
+          - {type: heading, heading: Oil and service (test), icon: 'mdi:oil', grid_options: {columns: full, rows: 1}}
+          - type: markdown
+            content: |
+              | | |
+              |:--|--:|
+              {% for n, e, u in [('Oil level', 'sensor.volvo_oil_level', ' %'), ('Low fuel', 'binary_sensor.volvo_low_fuel', ''), ('Days to service', 'sensor.volvo_service_days', ''), ('Distance to service', 'sensor.volvo_service_distance', '')] -%}
+              | {{ n }} | {{ states(e) ~ u if has_value(e) else 'no data yet' }} |
+              {% endfor %}
+          - {type: heading, heading: From the list, icon: 'mdi:playlist-star', grid_options: {columns: full, rows: 1}}
+          - type: markdown
+            content: |
+              {% set l = states.sensor | selectattr('entity_id', 'match', 'sensor.volvo_') | selectattr('name', 'search', ' .list.$') | list %}
+              {% if l %}| | |
+              |:--|--:|
+              {% for s in l -%}
+              | {{ s.name[:-7] }} | {{ s.state }} {{ s.attributes.unit_of_measurement or '' }} |
+              {% endfor %}
+              {% else %}Nothing from the car yet: this comes with Car to HA 0.9.14 and the helper *Car to HA list*.{% endif %}
           - {type: heading, heading: What the driver has set (raw), icon: 'mdi:tune-variant', grid_options: {columns: full, rows: 1}}
           - type: markdown
             content: |

@@ -27,17 +27,16 @@ export global State {
     in property <string> heading: "—";      // e.g. "135° SE"
     in property <string> link: "not set up";// publish status line
 
-    in-out property <bool> ha-open;         // the two parts of the full screen: closed until they are tapped
-    in-out property <bool> car-open;
-    in property <[Row]> known;              // all car data, src/car_list.rs. Only kept up while car-open
+    in-out property <int> page;             // of the full screen: 0 Buttons, 1 Car, 2 Settings
+    in property <[Row]> known;              // all car data, src/car_list.rs. Only kept up while its page is open
     in property <[Pair]> raw;
 
     in property <[Act]> buttons;            // src/buttons.rs
     in property <[Act]> first;              // those that the tile has room for
     in property <string> trouble;           // more about one that did not go well
     callback press(int);
-    in property <[Act]> tests;              // src/voltage.rs and rear.rs, under the car data. Only kept up while car-open
-    in property <string> tested;            // what the tests brought, or why they were not made
+    in property <[Act]> tests;              // src/rear.rs, below those. Only kept up while its page is open
+    in property <string> tested;            // what the test brought, or why it was not made
     callback try-out(int);
 
     in property <string> ha-title: "Home Assistant";
@@ -55,39 +54,19 @@ export global State {
     callback save-settings();               // src/lib.rs: persist the ha record
 }
 
-// A part of the page that a tap on its head opens and closes. What is in it is to stand under `if root.open`.
+// What belongs together on a page, on a card, with a title if it has one.
 export component Section inherits Rectangle {
     in property <string> title;
-    in property <string> note;              // seen while it is closed, too
-    in-out property <bool> open;
+    in property <string> note;
     background: Theme.card;
     border-radius: 14px;
     VerticalLayout {
         padding: 12px;
-        padding-top: 0px;
-        padding-bottom: root.open ? 12px : 0px;
-        Rectangle {
-            HorizontalLayout {
-                padding-top: 14px;
-                padding-bottom: 14px;
-                spacing: 12px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    spacing: 4px;
-                    Text { text: root.title; color: Theme.text; font-size: 17px; font-weight: 600; wrap: word-wrap; }
-                    Text { text: root.note; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Image { width: 24px; height: 24px; source: root.open ? @image-url("icons/close.svg") : @image-url("icons/open.svg"); colorize: Theme.text; }
-                }
-            }
-            TouchArea {
-                clicked => {
-                    TextInputInterface.text-input-focused = false;  // a field in it goes, and with it the keyboard
-                    root.open = !root.open;
-                }
-            }
+        spacing: 10px;
+        if root.title != "": VerticalLayout {
+            spacing: 4px;
+            Text { text: root.title; color: Theme.text; font-size: 17px; font-weight: 600; wrap: word-wrap; }
+            if root.note != "": Text { text: root.note; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
         }
         @children
     }

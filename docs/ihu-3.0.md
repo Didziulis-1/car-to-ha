@@ -231,6 +231,37 @@ Tried with 0.9.9 in a car, parked:
 * Known and left out: the way ahead and the route, whose structs are not known well enough and hold the destination; whether the sound is muted; the versions of the unit's programs; the last sources.
 * While the app is on the screen, it looks ten times a second at how the buttons are to look, not fifty times, and at once after a tap.
 
+## New in 0.9.14
+
+* The unit hands each message of the car only to the programs in a fixed list in its ROM (`NHandlerInfo::info_table` in `NSystemInfoLib.dll`, which `NEventWatcher.exe` goes by), and this app is not in it. So the
+  listeners of 0.9.12 and 0.9.13 could not hear anything. Gone are the messages (`src/signals.rs`) with all that was made of them, and the voltage test (`src/voltage.rs`), whose answer goes to `Diag.exe`.
+* The oil level and the warning of little fuel (`src/oil.rs`, `[oil] ...` in the log), untried in a car: `VehicleFunction.exe` gets both and keeps them in a table of whole numbers in its memory. A pointer at
+  0xDBFDC leads to it, 0 until it is made. Number 0x70 is the oil in per cent (-1 before it came; the byte of message AF8B, halved, and 120 at most, which is also what becomes of 255, none), 0x6A the
+  warning, 0 or 1. Number 0x69, the "fuel level", is only 0 or 1 too. Once a minute the app looks at the two with `ReadProcessMemory`. It writes nothing there.
+* Before each look, ten words of that program's code are compared, among them the address of the pointer. Another version, or the same at another place, is left alone. If the app ends during the first look at
+  three starts, it is left out (`vehicle-tries.txt`).
+* The days and the distance until the service (`src/service.rs`, `[service] ...` in the log), untried in a car, the same way (`src/peek.rs` does it for both): messages DB87 and DB88 go to `Telematics.exe`, which
+  keeps them in its `BookingList` at 0x30 and 0x34, whole numbers with a sign, 0 at first. The way there: the pointer at 0x1A540C to `UITelematicsService`, 0x14 to `DataManagerTelem`, 0x2C to
+  `ConnectedServiceBooking`, 0x2CC to `BookingList`. The steps 0x14 and 0x2C are worked out from how they are used, so each object has to begin with the address that its class has; if not, nothing is taken.
+  It has its own count of tries (`service-tries.txt`), so if the one is left out, the other stays.
+* Asking that program, or `Diag.exe`, by the queue `UI_FUNCDB_QUEUE_FUNCTION_nn` is left out on purpose: it is made for one client, `HMIManager.exe`, and a second one could make them hang.
+* The test of the rear window's heating is blind now, as the answer, A886, does not come either: the driver looks at the lamp.
+* Such a number needs no new version of the app any more: `src/list.rs` takes lines from Home Assistant, untried in a car. See below.
+* The full screen has three pages, Buttons, Car and Settings. A short drag no longer throws a page to its end when the unit is busy.
+
+### The list of more numbers
+
+In Home Assistant, *Settings*, *Devices & services*, *Helpers*, *Create helper*, *Dropdown*, with the name `Car to HA list`. Its first option is `car-to-ha-list 1`, each further one is a line. The app asks for it when it
+sends, at most every three minutes, and keeps the last good one for when Home Assistant is away. A changed list needs no restart of anything. What a line reads becomes `sensor.volvo_<name>`, and a row of the page Car.
+
+    list_test | Test, days to service | d | telematics.exe | C5BC4=E59F3004 C5BC8=E5930000 C5BD0=1A540C B7F64=E5900014 1380C=E590302C 33334=E59032CC 309A8=E30D3B87 26870=E5801030 | 1A540C:160014 > 14:120824 > 2C:131544 > 2CC:12C7CC > 30 | i32 not0
+
+The parts: name, title, unit (`-` for none), program, words of its code that have to be the same (three at least), the steps to the number (after the colon the class of what is there), and the kind of number:
+`u8` to `i32`, then if wanted a factor (`x0.5`) and values that mean nothing (`not0`). All places and words are hexadecimal.
+
+It can only read, one number a line, 16 lines at most, out of the six programs that `src/list.rs` names. It cannot run anything or send anything to the car. If the app ends at a line's first look at three
+starts, only that line is left out (`list-tries.txt`), until it is changed. In the log: `[list] ...`.
+
 ## Finding the gear
 
 Most of this can be read in `sensor.volvo_log` and `sensor.volvo_car_values` too. With a stick: parked, with it plugged in, and the car online. The server is `https://` and its name, or on the Wi-Fi at home its

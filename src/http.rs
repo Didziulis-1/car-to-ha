@@ -90,6 +90,9 @@ impl Client {
     /// Returns the status, and the answer as it came, with its head.
     pub fn get(&mut self, path: &str, token: &str) -> Result<(u16, Vec<u8>), Error> { self.request(path, token, None) }
 
+    /// The same, but returns the text of the answer.
+    pub fn ask_json(&mut self, path: &str, token: &str, json: &[u8]) -> Result<(u16, Vec<u8>), Error> { self.request(path, token, Some(json)).map(|(status, b)| (status, body(&b))) }
+
     fn request(&mut self, path: &str, token: &str, json: Option<&[u8]>) -> Result<(u16, Vec<u8>), Error> {
         let used = self.conn.is_some();
         match self.once(path, token, json) {
@@ -120,6 +123,23 @@ impl Client {
 
 pub fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The text of a whole answer, without its head, and out of its chunks if it came in those.
+fn body(b: &[u8]) -> Vec<u8> {
+    let Some(head) = find(b, b"\r\n\r\n") else { return Vec::new() };
+    let mut rest = &b[head + 4..];
+    let text = String::from_utf8_lossy(&b[..head]).to_ascii_lowercase();
+    if !text.split("\r\n").any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked")) { return rest.to_vec() }
+    let mut all = Vec::new();
+    while let Some(end) = find(rest, b"\r\n") {
+        let size = core::str::from_utf8(&rest[..end]).ok().and_then(|s| usize::from_str_radix(s.split(';').next()?.trim(), 16).ok());
+        let Some(n) = size.filter(|n| *n > 0) else { break };
+        let Some(chunk) = (end + 2).checked_add(n).and_then(|to| rest.get(end + 2..to)) else { return Vec::new() };
+        all.extend_from_slice(chunk);
+        rest = rest.get(end + 2 + n + 2..).unwrap_or(&[]);
+    }
+    all
 }
 
 /// Reads one whole answer: its status, and whether the connection can be used again.

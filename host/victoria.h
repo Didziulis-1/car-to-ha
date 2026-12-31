@@ -51,22 +51,21 @@ void ihu_x_settings_ask(void *const *functions, int32_t n, uint32_t *out);
 /* For src/more.rs: as ihu_x_settings_ask, of the car's equipment. 0: this unit does not have it. */
 int ihu_x_system_ask(void *const *functions, int32_t n, uint32_t *out);
 
-/* For src/oil.rs: the messages that the car sends to the unit's programs. listen: 1 if it does from now on. Call it once.
- * oil: how many messages of any kind have come, and the last oil level: its byte, and above that a number that is another one
- * for each; -1: none yet. Both on the GUI thread. */
-int ihu_x_messages_listen(void);
-int32_t ihu_x_messages_oil(uint32_t *count);
+/* For src/oil.rs and src/service.rs: two numbers each out of the memory of the unit's own VehicleFunction.exe and Telematics.exe, which
+ * are only looked at. ready: 1 if this unit has what that needs; call it on the GUI thread, before the others. The other two say what
+ * came of it, and the numbers hold only with VEHICLE_READ. oil: per cent, -1: none came yet. low_fuel: 1 or 0. days and distance until
+ * the service, 0 before they came. error: the system's; with VEHICLE_ANOTHER the place that differs; with VEHICLE_ASTRAY where a step
+ * should have led. On any thread, but each on one at a time. */
+enum { VEHICLE_READ = 1, VEHICLE_NOT_YET = 0, VEHICLE_NOT_THERE = -1, VEHICLE_REFUSED = -2, VEHICLE_ANOTHER = -3, VEHICLE_FAILED = -4, VEHICLE_ASTRAY = -5 };
+int ihu_x_vehicle_ready(void);
+int32_t ihu_x_vehicle_read(int32_t *oil, int32_t *low_fuel, uint32_t *error);
+int32_t ihu_x_service_read(int32_t *days, int32_t *distance, uint32_t *error);
 
-/* For src/signals.rs: which other messages to keep, by number, the lowest first, no more than 160; the list has to stay where it is.
- * signal: the first eight bytes of the last one of number `which` in that list, and how long it was; 0: none yet. */
-void ihu_x_messages_want(const uint16_t *numbers, int32_t n);
-int32_t ihu_x_messages_signal(int32_t which, uint8_t *bytes);
+/* For src/list.rs: the word at `place` after these steps, with the same answers. */
+int32_t ihu_x_list_read(const char *name, const uint32_t (*known)[2], int32_t n_known, const uint32_t (*steps)[2], int32_t n_steps, uint32_t place, uint32_t *word, uint32_t *error);
 
-/* For src/voltage.rs. send: begins (end 0) or ends (1) measurement 0 or 1; what the library said, -1: the unit does not have it.
- * It sends nothing else, whatever it is given. answer: tenths of a volt, as ihu_x_messages_oil gives the oil; -1: none yet. */
-int32_t ihu_x_voltage_send(int32_t which, int32_t end);
-int32_t ihu_x_voltage_answer(int32_t which);
-/* For src/rear.rs: the heating of the rear window on (1) or off (0); what the library said, -1: the unit does not have it. */
+/* For src/rear.rs: the heating of the rear window on (1) or off (0); what the library said, -1: the unit does not have it. The GUI
+ * thread only. */
 int32_t ihu_x_rear_window(int32_t on);
 
 /* For src/probe.rs: four things that QtVictoriaIF.dll can be asked for. what: 0 the power mode, 1 word; 1 the movement sensor, 3:
